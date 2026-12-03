@@ -1,0 +1,3 @@
+# Fail2ban logs to the container output: docker compose logs guard (SR-LOG-03).
+[Definition]
+logtarget = STDOUT

@@ -40,7 +40,9 @@ sender belongs to in the same organisation, and retains the file classification.
 External sharing is not implemented.
 
 Previews are not DRM and cannot prevent screenshots or all browser-level copying.
-The application validates file content and stores files outside the web root, but
-does not scan uploads for malware.
+The application validates file content and stores files outside the web root. With the
+cyber profile (`compose.cyber.yaml`), every attachment and avatar is also scanned by ClamAV
+before it is stored: an infected file is refused and audited, and uploads are refused while
+the scanner is unavailable. The plain development stack does not scan uploads.
 
 Avatars support PNG, JPEG and WebP up to 2 MiB.
