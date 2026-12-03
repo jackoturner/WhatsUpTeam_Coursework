@@ -2,6 +2,7 @@ from urllib.parse import quote, unquote
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -76,7 +77,10 @@ async def upload_attachment(
 ) -> MessageView:
     user = current_user(db, request)
     content = await _read_limited_body(request, file_storage.MAX_ATTACHMENT_BYTES)
-    return file_storage.store_attachment(
+    # The malware scan, the file write and the database work block: run them in a worker
+    # thread so that one upload does not freeze every other request.
+    return await run_in_threadpool(
+        file_storage.store_attachment,
         db,
         user,
         conversation_id,
@@ -163,7 +167,9 @@ async def upload_avatar(
 ) -> UserView:
     user = current_user(db, request)
     content = await _read_limited_body(request, file_storage.MAX_AVATAR_BYTES)
-    updated = file_storage.store_avatar(db, user, _filename(request), content, client_ip(request))
+    updated = await run_in_threadpool(
+        file_storage.store_avatar, db, user, _filename(request), content, client_ip(request)
+    )
     return user_view(updated)
 
 
