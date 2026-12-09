@@ -1,0 +1,7 @@
+# These files are read by Linux tools in containers (sh, nft, fail2ban, nginx, clamd).
+guard/** text eol=lf
+edge/** text eol=lf
+edge-init/** text eol=lf
+clamav/** text eol=lf
+# Byte-exact: seed.sql stores the size of this file (LF line ending).
+database/dev/sample-attachment.txt text eol=lf
