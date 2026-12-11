@@ -1,17 +1,14 @@
 """Conversations and messages. Every function checks membership in the caller's organisation."""
 
-import re
 import time
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Message
-from app.models.message_report import MessageReport
 from app.models.stored_file import StoredFile
 from app.models.user import User
 from app.services.access import require_conversation_member, require_group_manager
@@ -24,11 +21,9 @@ from app.views.messaging import (
     GroupMemberView,
     GroupView,
     MessageView,
-    ReportableView,
     iso_utc,
 )
 
-EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 DIRECT_NAME_FALLBACK = "Direct message"
 
 
@@ -389,71 +384,3 @@ def send_message(db: Session, user: User, conversation_id: int, body: str) -> Me
         is_mine=True,
     )
 
-
-def _message_in_reach(db: Session, user: User, message_id: int) -> tuple[Message, User]:
-    """Returns the message and its author when the user may see it; otherwise 404."""
-    row = db.execute(
-        select(Message, User)
-        .join(User, User.id == Message.sender_id)
-        .where(Message.id == message_id)
-    ).first()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
-    message, author = row
-    require_conversation_member(db, user, message.conversation_id)
-    return message, author
-
-
-def _detected_domain(body: str) -> str | None:
-    match = EMAIL_PATTERN.search(body)
-    return match.group(1).lower() if match is not None else None
-
-
-def get_reportable(db: Session, user: User, message_id: int) -> ReportableView:
-    message, author = _message_in_reach(db, user, message_id)
-    conversation = db.get(Conversation, message.conversation_id)
-    if conversation is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Message not found.")
-    return ReportableView(
-        id=message.id,
-        conversation_name=_conversation_name(db, conversation, user),
-        author_name=author.display_name,
-        body=message.body,
-        created_at=iso_utc(message.created_at),
-        detected_domain=_detected_domain(message.body),
-    )
-
-
-def submit_report(
-    db: Session,
-    user: User,
-    message_id: int,
-    reason: str,
-    source_ip: str,
-) -> None:
-    message, _ = _message_in_reach(db, user, message_id)
-    db.add(
-        MessageReport(
-            message_id=message.id,
-            reporter_id=user.id,
-            reason=reason,
-            created_at=int(time.time()),
-        )
-    )
-    # The audit row records the event, never the reported text.
-    record_event(
-        db,
-        event_type="message_reported",
-        organisation_id=user.organisation_id,
-        actor_user_id=user.id,
-        source_ip=source_ip,
-        details=f"Message {message.id} reported.",
-    )
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="You have already reported this message.",
-        ) from None

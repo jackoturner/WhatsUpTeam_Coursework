@@ -15,7 +15,7 @@ from app.views.admin import (
     UpdateUserRequest,
 )
 from app.views.auth import OrganisationView
-from app.views.messaging import AuditEventList, ReportList, ReportStatusRequest, ReportView
+from app.views.reporting import AuditEventList, ReportList, ReportStatusRequest, ReportView
 
 router = APIRouter(prefix="/admin", tags=["administration"])
 

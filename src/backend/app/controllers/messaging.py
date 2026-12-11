@@ -18,8 +18,6 @@ from app.views.messaging import (
     GroupView,
     MessageList,
     MessageView,
-    ReportableView,
-    ReportRequest,
     StartDirectRequest,
     SendMessageRequest,
 )
@@ -145,27 +143,3 @@ def send_message(
     user = current_user(db, request)
     return messaging.send_message(db, user, conversation_id, payload.body)
 
-
-@router.get("/messages/{message_id}", response_model=ReportableView)
-def get_message(
-    message_id: int,
-    request: Request,
-    db: Annotated[Session, Depends(get_db)],
-) -> ReportableView:
-    user = current_user(db, request)
-    return messaging.get_reportable(db, user, message_id)
-
-
-@router.post(
-    "/messages/{message_id}/reports",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(verify_csrf)],
-)
-def report_message(
-    message_id: int,
-    payload: ReportRequest,
-    request: Request,
-    db: Annotated[Session, Depends(get_db)],
-) -> None:
-    user = current_user(db, request)
-    messaging.submit_report(db, user, message_id, payload.reason, client_ip(request))
