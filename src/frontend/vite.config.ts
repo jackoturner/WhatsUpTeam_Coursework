@@ -17,7 +17,10 @@ export default defineConfig(({ mode }) => {
         interval: 500,
       },
       proxy: {
-        '/api': env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000',
+        '/api': {
+          target: env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000',
+          ws: true,
+        },
       },
     },
   };
