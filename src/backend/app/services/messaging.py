@@ -3,9 +3,8 @@
 import time
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
-from sqlalchemy.orm import aliased
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, aliased
 
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Message
@@ -27,15 +26,81 @@ from app.views.messaging import (
 DIRECT_NAME_FALLBACK = "Direct message"
 
 
-def _conversation_name(db: Session, conversation: Conversation, viewer: User) -> str:
-    if conversation.kind == "group":
-        return conversation.name or "Group"
-    other = db.scalar(
-        select(User)
-        .join(ConversationMember, ConversationMember.user_id == User.id)
-        .where(ConversationMember.conversation_id == conversation.id, User.id != viewer.id)
+def _conversation_views(
+    db: Session, user: User, conversations: list[Conversation]
+) -> list[ConversationView]:
+    """Build sidebar views for many conversations with a fixed number of queries.
+
+    Member counts, direct-message peer names and the latest message per
+    conversation are each fetched in one batched query instead of one query
+    per conversation.
+    """
+    if not conversations:
+        return []
+    conversation_ids = [conversation.id for conversation in conversations]
+
+    member_counts = dict(
+        db.execute(
+            select(ConversationMember.conversation_id, func.count(ConversationMember.user_id))
+            .where(ConversationMember.conversation_id.in_(conversation_ids))
+            .group_by(ConversationMember.conversation_id)
+        ).all()
     )
-    return other.display_name if other is not None else DIRECT_NAME_FALLBACK
+
+    peer_names: dict[int, str] = {}
+    direct_ids = [c.id for c in conversations if c.kind == "direct"]
+    if direct_ids:
+        peer_names = dict(
+            db.execute(
+                select(ConversationMember.conversation_id, User.display_name)
+                .join(User, User.id == ConversationMember.user_id)
+                .where(
+                    ConversationMember.conversation_id.in_(direct_ids),
+                    ConversationMember.user_id != user.id,
+                )
+            ).all()
+        )
+
+    latest_ids = (
+        select(func.max(Message.id).label("message_id"))
+        .where(Message.conversation_id.in_(conversation_ids))
+        .group_by(Message.conversation_id)
+        .subquery()
+    )
+    latest_messages = {
+        message.conversation_id: message
+        for message in db.scalars(
+            select(Message).join(latest_ids, latest_ids.c.message_id == Message.id)
+        ).all()
+    }
+
+    views = []
+    for conversation in conversations:
+        latest = latest_messages.get(conversation.id)
+        if conversation.kind == "group":
+            name = conversation.name or "Group"
+        else:
+            name = peer_names.get(conversation.id, DIRECT_NAME_FALLBACK)
+        views.append(
+            ConversationView(
+                id=conversation.id,
+                kind=conversation.kind,
+                name=name,
+                last_message=latest.body if latest is not None else None,
+                last_message_at=iso_utc(latest.created_at) if latest is not None else None,
+                member_count=member_counts.get(conversation.id, 0),
+            )
+        )
+    # Most recent activity first; conversations without messages go last.
+    latest_id_by_conversation = {
+        conversation_id: message.id
+        for conversation_id, message in latest_messages.items()
+    }
+    views.sort(
+        key=lambda view: (latest_id_by_conversation.get(view.id, 0), view.id),
+        reverse=True,
+    )
+    return views
 
 
 def list_conversations(db: Session, user: User) -> list[ConversationView]:
@@ -46,16 +111,8 @@ def list_conversations(db: Session, user: User) -> list[ConversationView]:
             ConversationMember.user_id == user.id,
             Conversation.organisation_id == user.organisation_id,
         )
-        .order_by(Conversation.id)
     ).all()
-    return [
-        ConversationView(
-            id=conversation.id,
-            kind=conversation.kind,
-            name=_conversation_name(db, conversation, user),
-        )
-        for conversation in conversations
-    ]
+    return _conversation_views(db, user, list(conversations))
 
 
 def list_contacts(db: Session, user: User) -> list[ContactView]:
@@ -105,11 +162,7 @@ def start_direct_conversation(db: Session, user: User, contact_id: int) -> Conve
         )
     )
     if existing is not None:
-        return ConversationView(
-            id=existing.id,
-            kind="direct",
-            name=_conversation_name(db, existing, user),
-        )
+        return _conversation_views(db, user, [existing])[0]
 
     conversation = Conversation(
         organisation_id=user.organisation_id,
@@ -127,11 +180,7 @@ def start_direct_conversation(db: Session, user: User, contact_id: int) -> Conve
     )
     db.commit()
     db.refresh(conversation)
-    return ConversationView(
-        id=conversation.id,
-        kind="direct",
-        name=contact.display_name,
-    )
+    return _conversation_views(db, user, [conversation])[0]
 
 
 def _group_view(db: Session, group: Conversation, user: User) -> GroupView:
