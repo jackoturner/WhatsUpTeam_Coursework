@@ -1,3 +1,10 @@
+"""Chat and group request/response schemas.
+
+Reporting and audit schemas live in app.views.reporting. MessageView keeps
+its attachments default so file_storage and the files controller can build
+message responses without always supplying attachments.
+"""
+
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -6,7 +13,6 @@ from pydantic import BaseModel, Field, field_validator
 from app.views.files import StoredFileView
 
 MESSAGE_MAX_LENGTH = 500
-REPORT_REASON_MAX_LENGTH = 500
 
 
 def iso_utc(epoch_seconds: int) -> str:
@@ -24,6 +30,10 @@ class ConversationView(BaseModel):
     id: int
     kind: Literal["direct", "group"]
     name: str
+    # Sidebar summary fields; null until the conversation has a message.
+    last_message: str | None = None
+    last_message_at: str | None = None
+    member_count: int | None = None
 
 
 class ConversationList(BaseModel):
@@ -124,59 +134,27 @@ class SendMessageRequest(BaseModel):
         return require_non_blank(value)
 
 
-class ReportableView(BaseModel):
-    id: int
-    conversation_name: str
-    author_name: str
-    body: str
-    created_at: str
-    detected_domain: str | None
+class WsIncomingFrame(BaseModel):
+    """One client-to-server WebSocket frame: send a message to a conversation."""
 
+    type: Literal["send_message"]
+    conversation_id: int = Field(ge=1)
+    body: str = Field(min_length=1, max_length=MESSAGE_MAX_LENGTH)
 
-class ReportRequest(BaseModel):
-    reason: str = Field(min_length=1, max_length=REPORT_REASON_MAX_LENGTH)
-
-    @field_validator("reason")
+    @field_validator("body")
     @classmethod
-    def check_reason(cls, value: str) -> str:
+    def check_body(cls, value: str) -> str:
         return require_non_blank(value)
 
 
-class ReportView(BaseModel):
-    id: int
-    message_id: int
-    conversation_name: str
-    reporter_username: str
-    reason: str
-    message_body: str
-    created_at: str
-    review_status: Literal["open", "in_review", "resolved"]
-    reviewed_by_username: str | None
-    reviewed_at: str | None
+class WsOutgoingEvent(BaseModel):
+    """One server-to-client WebSocket event.
 
+    Serialise with model_dump(exclude_none=True) so the wire shape is exactly
+    {"type": "message.created", "message": {...}} or
+    {"type": "error", "detail": "..."}.
+    """
 
-class ReportList(BaseModel):
-    reports: list[ReportView]
-    total: int
-    offset: int
-    limit: int
-
-
-class ReportStatusRequest(BaseModel):
-    review_status: Literal["open", "in_review", "resolved"]
-
-
-class AuditEventView(BaseModel):
-    id: int
-    event_type: str
-    actor_username: str | None
-    timestamp: str
-    source_ip: str
-    details: str
-
-
-class AuditEventList(BaseModel):
-    events: list[AuditEventView]
-    total: int
-    offset: int
-    limit: int
+    type: Literal["message.created", "error"]
+    message: MessageView | None = None
+    detail: str | None = None
