@@ -12,6 +12,7 @@ from app.controllers.auth import router as auth_router
 from app.controllers.files import router as files_router
 from app.controllers.messaging import router as messaging_router
 from app.controllers.reporting import router as reporting_router
+from app.controllers.ws import router as ws_router
 from app.database import get_db
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(files_router, prefix="/api")
 app.include_router(messaging_router, prefix="/api")
 app.include_router(reporting_router, prefix="/api")
+app.include_router(ws_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 
 
