@@ -22,15 +22,6 @@ from app.views.messaging import (
 
 DIRECT_NAME_FALLBACK = "Direct message"
 
-# Group functions live in app.services.groups; re-exported here until the
-# messaging controller is rewired in the next commit.
-from app.services.groups import (  # noqa: E402,F401
-    add_group_members,
-    create_group,
-    list_groups,
-    remove_group_member,
-    rename_group,
-)
 
 
 def _conversation_views(
@@ -190,16 +181,38 @@ def start_direct_conversation(db: Session, user: User, contact_id: int) -> Conve
     return _conversation_views(db, user, [conversation])[0]
 
 
-def list_messages(db: Session, user: User, conversation_id: int, limit: int) -> list[MessageView]:
+def conversation_member_ids(db: Session, conversation_id: int) -> list[int]:
+    """Member user ids, used to fan out real-time events to connected members."""
+    return list(
+        db.scalars(
+            select(ConversationMember.user_id).where(
+                ConversationMember.conversation_id == conversation_id
+            )
+        ).all()
+    )
+
+
+def list_messages(
+    db: Session,
+    user: User,
+    conversation_id: int,
+    limit: int = 50,
+    before_id: int | None = None,
+) -> list[MessageView]:
+    """Newest page of history, returned oldest first for display.
+
+    Pass before_id (the oldest message id already loaded) to page backwards.
+    Non-members get 404 so conversation existence is not leaked.
+    """
     conversation = require_conversation_member(db, user, conversation_id)
-    rows = db.execute(
+    query = (
         select(Message, User.display_name)
         .join(User, User.id == Message.sender_id)
         .where(Message.conversation_id == conversation.id)
-        .order_by(Message.id.desc())
-        .limit(limit)
-    ).all()
-    # Newest rows were fetched first; return them oldest first for display.
+    )
+    if before_id is not None:
+        query = query.where(Message.id < before_id)
+    rows = db.execute(query.order_by(Message.id.desc()).limit(limit)).all()
     messages = [message for message, _ in reversed(rows)]
     attachment_map: dict[int, list[StoredFileView]] = {}
     if messages:
@@ -210,7 +223,9 @@ def list_messages(db: Session, user: User, conversation_id: int, limit: int) -> 
         ).all()
         for stored_file in attached_files:
             if stored_file.message_id is not None:
-                attachment_map.setdefault(stored_file.message_id, []).append(attachment_view(stored_file))
+                attachment_map.setdefault(stored_file.message_id, []).append(
+                    attachment_view(stored_file)
+                )
     return [
         MessageView(
             id=message.id,
