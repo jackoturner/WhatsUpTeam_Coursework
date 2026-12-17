@@ -1,23 +1,25 @@
 :root {
   color-scheme: light;
-  --color-primary: #0052cc;
-  --color-primary-hover: #0041a3;
-  --color-primary-active: #003580;
+  --color-primary: #E36E04;
+  --color-primary-hover: #c55d03;
+  --color-primary-active: #a34b02;
   --color-secondary: #008a36;
   --color-secondary-hover: #006f2b;
   --color-sidebar: #0b1f35;
   --color-sidebar-hover: #16354f;
   --color-header: #0b1f35;
-  --color-background: #f4f7fb;
+  --color-background: #fbf7f2;
   --color-surface: #ffffff;
-  --color-surface-subtle: #f8fafc;
+  --color-surface-subtle: #fcf8f3;
   --color-text-primary: #101828;
   --color-text-secondary: #475569;
   --color-text-muted: #64748b;
   --color-text-inverse: #ffffff;
   --color-border: #d6dfe9;
-  --color-divider: #e2e8f0;
-  --color-blue-subtle: #e8f1ff;
+  --color-border-retro: #c9b9a6;
+  --color-divider: #e6dfd5;
+  --color-blue-subtle: #fff2e5;
+  --color-accent-subtle: #fff2e5;
   --color-green-subtle: #e6f6ec;
   --color-success: #166534;
   --color-success-bg: #dcfce7;
@@ -25,14 +27,14 @@
   --color-warning-bg: #fef3c7;
   --color-danger: #b91c1c;
   --color-danger-bg: #fee2e2;
-  --color-info: #1d4ed8;
-  --color-info-bg: #dbeafe;
+  --color-info: #c55d03;
+  --color-info-bg: #ffedd5;
   --font-family: Inter, "Segoe UI", Arial, sans-serif;
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
-  --shadow-sm: 0 1px 3px rgb(11 31 53 / 8%);
-  --shadow-md: 0 4px 12px rgb(11 31 53 / 8%);
+  --shadow-sm: 0 2px 0 rgb(11 31 53 / 10%);
+  --shadow-md: 0 4px 0 rgb(11 31 53 / 12%);
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -42,7 +44,7 @@
   --space-8: 32px;
   --sidebar-width: 220px;
   --header-height: 60px;
-  --conversation-list-width: 280px;
+  --conversation-list-width: 300px;
   --conversation-details-width: 300px;
 
   font-family: var(--font-family);
@@ -107,7 +109,7 @@ a {
 
 ::selection {
   color: var(--color-text-primary);
-  background: var(--color-blue-subtle);
+  background: var(--color-accent-subtle);
 }
 
 .visually-hidden {

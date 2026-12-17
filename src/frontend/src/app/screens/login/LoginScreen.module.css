@@ -15,7 +15,8 @@
   justify-content: center;
   overflow: hidden;
   padding: clamp(32px, 5vw, 72px);
-  background: #edf4fb;
+  background: #fdf4ea;
+  border-right: 2px solid var(--color-border-retro);
 }
 
 .brandHeading {
@@ -90,12 +91,12 @@
   position: absolute;
   width: 9px;
   height: 9px;
-  background: var(--color-secondary);
+  background: var(--color-primary);
   box-shadow:
-    13px 0 #72ce8c,
-    26px -13px #72ce8c,
-    39px -13px #d5efdc,
-    13px 13px #d5efdc;
+    13px 0 #f59e42,
+    26px -13px #f59e42,
+    39px -13px #fde3c4,
+    13px 13px #fde3c4;
 }
 
 .shieldPixel {
@@ -111,13 +112,13 @@
 .pixelBottom {
   bottom: 8%;
   left: 7%;
-  background: #6acb85;
+  background: var(--color-primary);
   box-shadow:
-    13px 0 var(--color-primary),
-    26px 0 #a9d0fa,
-    0 -13px #d5efdc,
+    13px 0 var(--color-secondary),
+    26px 0 #f59e42,
+    0 -13px #fde3c4,
     13px -13px #d5efdc,
-    39px -13px #e2effd;
+    39px -13px #fde3c4;
 }
 
 .securityFeatures {
@@ -172,7 +173,7 @@
 .loginCard {
   width: min(100%, 440px);
   padding: clamp(24px, 3.5vw, 40px);
-  border: 1px solid var(--color-border);
+  border: 2px solid var(--color-border-retro);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: var(--shadow-md);
@@ -217,7 +218,7 @@
 
 .inputWrap:focus-within {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px rgb(0 82 204 / 14%);
+  box-shadow: 0 0 0 2px rgb(227 110 4 / 18%);
 }
 
 .inputWrap > svg {

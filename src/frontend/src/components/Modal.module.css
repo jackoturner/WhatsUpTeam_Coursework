@@ -1,0 +1,64 @@
+.dialog {
+  width: min(92vw, 480px);
+  padding: 0;
+  border: 2px solid var(--color-sidebar);
+  border-radius: var(--radius-lg);
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  box-shadow: 0 8px 0 rgb(11 31 53 / 18%), 0 20px 40px rgb(11 31 53 / 28%);
+}
+
+.dialog::backdrop {
+  background: rgb(11 31 53 / 55%);
+}
+
+.panel {
+  display: grid;
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 3px solid var(--color-primary);
+  color: var(--color-text-inverse);
+  background: var(--color-sidebar);
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.subtitle {
+  margin: 3px 0 0;
+  color: #cbd5e1;
+  font-size: 12px;
+}
+
+.closeButton {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  place-items: center;
+  border: 1px solid #475569;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.closeButton:hover {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.body {
+  padding: 18px;
+}

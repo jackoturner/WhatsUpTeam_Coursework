@@ -15,6 +15,7 @@ import type {
   ReportableMessage,
   Role,
   User,
+  WsChatEvent,
 } from '../types/api';
 import {
   isRecord,
@@ -84,7 +85,22 @@ export function parseConversation(value: unknown): ChatConversation {
   if (kind !== 'direct' && kind !== 'group') {
     throw new TypeError('Unknown conversation kind.');
   }
-  return { id: readNumber(record, 'id'), kind, name: readString(record, 'name') };
+  const lastMessage =
+    record.last_message === undefined ? null : readNullableString(record, 'last_message');
+  const lastMessageAt =
+    record.last_message_at === undefined ? null : readNullableString(record, 'last_message_at');
+  const memberCount =
+    typeof record.member_count === 'number' && Number.isFinite(record.member_count)
+      ? record.member_count
+      : null;
+  return {
+    id: readNumber(record, 'id'),
+    kind,
+    name: readString(record, 'name'),
+    last_message: lastMessage,
+    last_message_at: lastMessageAt,
+    member_count: memberCount,
+  };
 }
 
 export function parseContact(value: unknown): Contact {
@@ -128,6 +144,7 @@ export function parseGroup(value: unknown): ChatGroup {
 
 export function parseChatMessage(value: unknown): ChatMessage {
   const record = asRecord(value);
+  const rawAttachments = record.attachments === undefined ? [] : readArray(record, 'attachments');
   return {
     id: readNumber(record, 'id'),
     conversation_id: readNumber(record, 'conversation_id'),
@@ -135,8 +152,26 @@ export function parseChatMessage(value: unknown): ChatMessage {
     body: readString(record, 'body'),
     created_at: readString(record, 'created_at'),
     is_mine: readBoolean(record, 'is_mine'),
-    attachments: readArray(record, 'attachments').map(parseAttachment),
+    attachments: rawAttachments.map(parseAttachment),
   };
+}
+
+export function parseWsChatEvent(value: unknown): WsChatEvent {
+  const record = asRecord(value);
+  const type = readString(record, 'type');
+  if (type === 'message.created') {
+    return {
+      type: 'message.created',
+      message: parseChatMessage(readRecord(record, 'message')),
+    };
+  }
+  if (type === 'error') {
+    return {
+      type: 'error',
+      detail: readString(record, 'detail'),
+    };
+  }
+  throw new TypeError('Unknown WebSocket event type.');
 }
 
 export function parseAttachment(value: unknown): MessageAttachment {
