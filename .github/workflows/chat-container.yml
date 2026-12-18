@@ -1,0 +1,49 @@
+# Pipeline 3 - checks our Docker images for security problems
+name: Chat Container Scan
+on:
+  pull_request:
+    paths:
+      - "src/**/Dockerfile*"
+      - "infrastructure/**/Dockerfile*"
+      - "compose.yaml"
+      - ".github/workflows/chat-container.yml"
+  workflow_dispatch: # lets us run it manually from the Actions tab
+permissions: { contents: read, security-events: write }
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: frontend, context: src/frontend }
+          - { name: backend,  context: src/backend }
+          # also scan the database image
+          - { name: database, context: infrastructure/database }
+          # we left out test/Dockerfile as it is only for testing
+    steps:
+      - uses: actions/checkout@v4
+      # Hadolint checks the Dockerfile follows good practice
+      - name: Lint ${{ matrix.name }} Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: ${{ matrix.context }}/Dockerfile
+          failure-threshold: warning
+      # build the image so Trivy can scan it
+      - name: Build ${{ matrix.name }} image
+        run: docker build -t chat-${{ matrix.name }}:ci ${{ matrix.context }}
+      # Trivy looks for known vulnerabilities in the image
+      - name: Trivy image scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: chat-${{ matrix.name }}:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true # ignore ones with no fix available yet
+          exit-code: "1" # fail the pipeline if it finds high/critical issues
+          format: sarif
+          output: trivy-${{ matrix.name }}.sarif
+      # upload the results to GitHub, but do not fail if this does not work
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        continue-on-error: true
+        with: { sarif_file: "trivy-${{ matrix.name }}.sarif" }
