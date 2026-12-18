@@ -2,9 +2,6 @@ name: Chat SAST (CodeQL + Semgrep)
 on:
   pull_request:
     paths: ["src/frontend/**", "src/backend/**", ".github/workflows/chat-sast.yml"]
-  # Jack_Luke_Branch is where the final code currently lives; main is kept
-  # for when it merges. Scheduled runs (other pipelines) only ever fire
-  # from the repository default branch.
   push: { branches: [main, Jack_Luke_Branch] }
   workflow_dispatch:
 permissions: { contents: read, security-events: write }
@@ -23,10 +20,7 @@ jobs:
       - uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
-          # On a private repo without code scanning (Advanced Security)
-          # uploading SARIF fails and turns the job red even when the scan
-          # passes. "never" keeps the scan itself gating the job; change
-          # to "auto" once code scanning is enabled in repo settings.
+          # On a private repo without code scanning uploading SARIF fails and turns the job red even when the scan passes. "never" keeps the scan itself gating the job; change to "auto" once code scanning is enabled in repo settings.
           upload: never
   semgrep:
     runs-on: ubuntu-latest
@@ -34,16 +28,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Scan chat frontend and backend
-        # --error makes findings fail the job. Expect this to go red on
-        # the first run until existing findings are triaged or baselined;
-        # that is the gate working, not a broken pipeline.
+        # --error makes findings fail the job. Expect this to go red on the first run until existing findings are triaged or baselined; that is the gate working, not a broken pipeline.
         run: >
           semgrep scan --config p/react --config p/python
           --config p/owasp-top-ten --error
           --sarif --output semgrep.sarif src/frontend src/backend
       - uses: github/codeql-action/upload-sarif@v3
         if: always()
-        # Non-blocking: SARIF upload needs code scanning enabled, which a
-        # private repo may not have. The Semgrep step above still gates.
         continue-on-error: true
         with: { sarif_file: semgrep.sarif }
