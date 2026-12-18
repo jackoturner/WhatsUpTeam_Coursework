@@ -11,13 +11,10 @@ import AdminOrganisationScreen from './screens/admin/AdminOrganisationScreen';
 import AdminRolesScreen from './screens/admin/AdminRolesScreen';
 import AdminUsersScreen from './screens/admin/AdminUsersScreen';
 import ChatsScreen from './screens/chats/ChatsScreen';
-import ContactsScreen from './screens/contacts/ContactsScreen';
 import FilesScreen from './screens/files/FilesScreen';
-import GroupsScreen from './screens/groups/GroupsScreen';
 import LoginScreen from './screens/login/LoginScreen';
 import NotFoundScreen from './screens/notfound/NotFoundScreen';
 import ReportingScreen from './screens/reporting/ReportingScreen';
-import SettingsScreen from './screens/settings/SettingsScreen';
 
 // Every route missing from this list needs a session, so new screens are protected by default.
 const PUBLIC_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'not_found', 'forbidden']);
@@ -60,11 +57,11 @@ function Screen({ route, search }: { route: Route; search: URLSearchParams }) {
     case 'files':
       return <FilesScreen />;
     case 'contacts':
-      return <ContactsScreen />;
+      return <Redirect to="/chats?modal=new-chat" />;
     case 'groups':
-      return <GroupsScreen />;
+      return <Redirect to="/chats?modal=new-group" />;
     case 'settings':
-      return <SettingsScreen />;
+      return <Redirect to="/chats?modal=settings" />;
     default:
       return <NotFoundScreen />;
   }
