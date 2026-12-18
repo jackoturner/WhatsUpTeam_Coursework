@@ -1,0 +1,84 @@
+.stack {
+  display: grid;
+  gap: 12px;
+}
+
+.searchInput {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-retro);
+  border-radius: var(--radius-md);
+}
+
+.contactList {
+  display: grid;
+  max-height: 280px;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.contactRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-divider);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+
+.username {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.memberFieldset {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-retro);
+  border-radius: var(--radius-md);
+}
+
+.memberFieldset legend {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.checkboxList {
+  display: grid;
+  max-height: 200px;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.checkboxRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.checkboxRow small {
+  color: var(--color-text-secondary);
+}
+
+.muted {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.footerActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
