@@ -1,0 +1,5 @@
+# Rules for the ZAP scan
+# Format: plugin id, then IGNORE/WARN/FAIL, then the reason (tab separated)
+# We have not added any rules yet so all alerts will show up
+# Example:
+# 10049	IGNORE	Only static files, we are fine with this
