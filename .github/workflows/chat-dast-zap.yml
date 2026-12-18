@@ -1,0 +1,81 @@
+# Pipeline 4 - runs the app and scans it with OWASP ZAP
+name: Chat DAST (OWASP ZAP)
+on:
+  schedule: [{ cron: "0 2 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read, issues: write }
+env:
+  # values needed so docker compose will start in GitHub Actions
+  TARGET: "http://localhost:3000"
+  MYSQL_DATABASE: whatsapp_ci
+  MYSQL_USER: whatsapp_ci
+  MYSQL_PASSWORD: ci-only-password
+  MYSQL_ROOT_PASSWORD: ci-only-root-password
+  SESSION_COOKIE_SECURE: "false"
+  FRONTEND_PORT: "3000"
+jobs:
+  zap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # start the app with docker compose
+      - name: Boot the chat stack
+        run: |
+          docker compose -f compose.yaml up -d --build
+          for i in $(seq 1 30); do
+            curl -fs "$TARGET" >/dev/null && break || sleep 5
+          done
+          curl -fs "$TARGET" >/dev/null
+      # basic ZAP scan, this only sees the login page as we are not logged in
+      - name: ZAP baseline scan of the chat UI
+        uses: zaproxy/action-baseline@v0.12.0
+        with:
+          target: ${{ env.TARGET }}
+          rules_file_name: .zap/rules.tsv
+          cmd_options: "-a -j"
+          fail_action: true
+      # full scan only runs on the nightly schedule
+      - name: Full scan (active attacks, nightly only)
+        if: github.event_name == 'schedule'
+        uses: zaproxy/action-full-scan@v0.10.0
+        with:
+          target: ${{ env.TARGET }}
+          rules_file_name: .zap/rules.tsv
+          fail_action: false
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: zap-reports, path: "*.html" }
+      - if: always()
+        run: docker compose -f compose.yaml down -v
+  # second job checks the security headers and TLS
+  headers-tls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot the chat stack
+        run: |
+          docker compose -f compose.yaml up -d --build
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:3000 >/dev/null && break || sleep 5
+          done
+          curl -fs http://localhost:3000 >/dev/null
+      # check the main security headers are set
+      - name: Assert security headers on the chat UI
+        run: |
+          H=$(curl -sI http://localhost:3000)
+          echo "$H"
+          echo "$H" | grep -qi "content-security-policy:" || { echo "Missing CSP"; exit 1; }
+          echo "$H" | grep -qi "frame-ancestors 'none'" || { echo "CSP frame-ancestors missing"; exit 1; }
+          echo "$H" | grep -qi "x-content-type-options: nosniff" || { echo "Missing XCTO"; exit 1; }
+          echo "$H" | grep -qi "x-frame-options: DENY" || { echo "X-Frame-Options DENY missing"; exit 1; }
+      # only runs if we set an HTTPS address to test
+      - name: TLS scan (only when an HTTPS endpoint exists)
+        if: ${{ vars.CHAT_TLS_TARGET != '' }}
+        run: |
+          docker run --rm drwetter/testssl.sh --severity HIGH \
+            --jsonfile tls-report.json "${{ vars.CHAT_TLS_TARGET }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: headers-tls-evidence, path: tls-report.json, if-no-files-found: ignore }
+      - if: always()
+        run: docker compose -f compose.yaml down -v
