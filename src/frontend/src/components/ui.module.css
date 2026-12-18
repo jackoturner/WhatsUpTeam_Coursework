@@ -152,9 +152,9 @@
 }
 
 .badgeBrand {
-  border-color: #bfd4ef;
+  border-color: #f6b97a;
   color: var(--color-primary-active);
-  background: var(--color-blue-subtle);
+  background: var(--color-accent-subtle);
 }
 
 .badgeDanger {
@@ -176,10 +176,10 @@
   height: 40px;
   flex: 0 0 40px;
   place-items: center;
-  border: 1px solid #c9dbf2;
+  border: 2px solid #f6b97a;
   border-radius: var(--radius-md);
   color: var(--color-primary);
-  background: var(--color-blue-subtle);
+  background: var(--color-accent-subtle);
 }
 
 .pageIcon svg {

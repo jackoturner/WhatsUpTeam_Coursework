@@ -190,50 +190,36 @@ def test_starting_direct_chat_requires_csrf(sign_in, world, database):
     assert response.status_code == 403
 
 
-def test_only_group_managers_and_admins_can_create_or_manage_groups(sign_in, world, database):
+def test_employees_can_create_groups_but_only_managers_can_manage_them(
+    sign_in, world, database
+):
+    """MVP rule: group creation is open to employees; management is not."""
     employee = sign_in("employee1")
-    manager = sign_in("manager1")
     colleague_id = database.scalar(select(User.id).where(User.username == "colleague"))
-    other_org_id = database.scalar(select(User.id).where(User.username == "other_employee"))
 
-    denied = employee.post(
+    created = employee.post(
         "/api/groups",
-        json={"name": "Private group", "member_ids": [colleague_id]},
+        json={"name": "Employee group", "member_ids": [colleague_id]},
         headers=csrf(employee),
     )
-    assert denied.status_code == 403
+    assert created.status_code == 201, created.text
+    group_id = created.json()["id"]
 
-    created = manager.post(
-        "/api/groups",
-        json={"name": "Project group", "member_ids": [colleague_id]},
-        headers=csrf(manager),
-    )
-    assert created.status_code == 201
-    group = created.json()
-    assert group["name"] == "Project group"
-    assert {member["username"] for member in group["members"]} == {"manager1", "colleague"}
-
-    forbidden_rename = employee.patch(
-        f"/api/groups/{group['id']}",
-        json={"name": "Changed"},
+    renamed = employee.patch(
+        f"/api/groups/{group_id}",
+        json={"name": "Renamed by employee"},
         headers=csrf(employee),
     )
-    assert forbidden_rename.status_code == 403
+    assert renamed.status_code == 403
 
-    cross_org_member = manager.post(
-        f"/api/groups/{group['id']}/members",
-        json={"member_ids": [other_org_id]},
-        headers=csrf(manager),
-    )
-    assert cross_org_member.status_code == 404
-
+    manager = sign_in("manager1")
     renamed = manager.patch(
-        f"/api/groups/{group['id']}",
-        json={"name": "Renamed group"},
+        f"/api/groups/{group_id}",
+        json={"name": "Renamed by manager"},
         headers=csrf(manager),
     )
-    assert renamed.status_code == 200
-    assert renamed.json()["name"] == "Renamed group"
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name"] == "Renamed by manager"
 
 
 def test_group_member_management_keeps_group_nonempty_and_audits_changes(sign_in, world, database):

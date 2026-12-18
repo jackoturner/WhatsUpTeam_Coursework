@@ -7,7 +7,7 @@ import threading
 import time
 from collections import deque
 
-from fastapi import HTTPException, Request, Response, status
+from fastapi import HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -184,6 +184,31 @@ def current_user(db: Session, request: Request) -> User:
         db.delete(session)
         db.commit()
         raise _unauthenticated()
+    return user
+
+
+def authenticate_websocket(db: Session, websocket: WebSocket) -> User | None:
+    """Resolve the session_token cookie on a WebSocket handshake.
+
+    Returns None instead of raising so the caller can close the socket with
+    a policy-violation code. Expired sessions and inactive users are treated
+    exactly as in current_user.
+    """
+    token = websocket.cookies.get(SESSION_COOKIE)
+    if not token:
+        return None
+    session = db.scalar(select(AuthSession).where(AuthSession.token_hash == _token_hash(token)))
+    if session is None:
+        return None
+    if session.expires_at <= int(time.time()):
+        db.delete(session)
+        db.commit()
+        return None
+    user = db.get(User, session.user_id)
+    if user is None or not user.is_active:
+        db.delete(session)
+        db.commit()
+        return None
     return user
 
 

@@ -4,9 +4,10 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services import messaging
+from app.services import groups, messaging
 from app.services.access import client_ip
 from app.services.auth import current_user, verify_csrf
+from app.services.ws_manager import manager
 from app.views.messaging import (
     ContactList,
     ConversationList,
@@ -18,8 +19,6 @@ from app.views.messaging import (
     GroupView,
     MessageList,
     MessageView,
-    ReportableView,
-    ReportRequest,
     StartDirectRequest,
     SendMessageRequest,
 )
@@ -56,7 +55,7 @@ def start_direct_conversation(
 @router.get("/groups", response_model=GroupList)
 def list_groups(request: Request, db: Annotated[Session, Depends(get_db)]) -> GroupList:
     user = current_user(db, request)
-    return GroupList(groups=messaging.list_groups(db, user))
+    return GroupList(groups=groups.list_groups(db, user))
 
 
 @router.post(
@@ -71,7 +70,7 @@ def create_group(
     db: Annotated[Session, Depends(get_db)],
 ) -> GroupView:
     user = current_user(db, request)
-    return messaging.create_group(db, user, payload.name, payload.member_ids, client_ip(request))
+    return groups.create_group(db, user, payload.name, payload.member_ids, client_ip(request))
 
 
 @router.patch(
@@ -86,7 +85,7 @@ def rename_group(
     db: Annotated[Session, Depends(get_db)],
 ) -> GroupView:
     user = current_user(db, request)
-    return messaging.rename_group(db, user, group_id, payload.name, client_ip(request))
+    return groups.rename_group(db, user, group_id, payload.name, client_ip(request))
 
 
 @router.post(
@@ -101,7 +100,7 @@ def add_group_members(
     db: Annotated[Session, Depends(get_db)],
 ) -> GroupView:
     user = current_user(db, request)
-    return messaging.add_group_members(db, user, group_id, payload.member_ids, client_ip(request))
+    return groups.add_group_members(db, user, group_id, payload.member_ids, client_ip(request))
 
 
 @router.delete(
@@ -116,7 +115,7 @@ def remove_group_member(
     db: Annotated[Session, Depends(get_db)],
 ) -> GroupView:
     user = current_user(db, request)
-    return messaging.remove_group_member(db, user, group_id, member_id, client_ip(request))
+    return groups.remove_group_member(db, user, group_id, member_id, client_ip(request))
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=MessageList)
@@ -125,9 +124,12 @@ def list_messages(
     request: Request,
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    before_id: Annotated[int | None, Query(ge=1)] = None,
 ) -> MessageList:
     user = current_user(db, request)
-    return MessageList(messages=messaging.list_messages(db, user, conversation_id, limit))
+    return MessageList(
+        messages=messaging.list_messages(db, user, conversation_id, limit, before_id)
+    )
 
 
 @router.post(
@@ -136,36 +138,20 @@ def list_messages(
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(verify_csrf)],
 )
-def send_message(
+async def send_message(
     conversation_id: int,
     payload: SendMessageRequest,
     request: Request,
     db: Annotated[Session, Depends(get_db)],
 ) -> MessageView:
     user = current_user(db, request)
-    return messaging.send_message(db, user, conversation_id, payload.body)
+    message = messaging.send_message(db, user, conversation_id, payload.body)
+    # The message is committed; push it to connected members in real time.
+    await manager.broadcast_message_created(
+        conversation_id,
+        message,
+        sender_id=user.id,
+        member_ids=messaging.conversation_member_ids(db, conversation_id),
+    )
+    return message
 
-
-@router.get("/messages/{message_id}", response_model=ReportableView)
-def get_message(
-    message_id: int,
-    request: Request,
-    db: Annotated[Session, Depends(get_db)],
-) -> ReportableView:
-    user = current_user(db, request)
-    return messaging.get_reportable(db, user, message_id)
-
-
-@router.post(
-    "/messages/{message_id}/reports",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(verify_csrf)],
-)
-def report_message(
-    message_id: int,
-    payload: ReportRequest,
-    request: Request,
-    db: Annotated[Session, Depends(get_db)],
-) -> None:
-    user = current_user(db, request)
-    messaging.submit_report(db, user, message_id, payload.reason, client_ip(request))
