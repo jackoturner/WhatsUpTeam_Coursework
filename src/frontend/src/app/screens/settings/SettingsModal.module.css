@@ -1,0 +1,48 @@
+.stack {
+  display: grid;
+  gap: 16px;
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.identity {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-retro);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+
+.identity dt {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.identity dd {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  word-break: break-word;
+}
+
+.section {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-divider);
+}
+
+.section h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.signOutRow {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-divider);
+}
