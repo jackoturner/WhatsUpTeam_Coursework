@@ -19,6 +19,7 @@ database behavior and troubleshooting are explained in the guides below.
 
 - [Development and testing](docs/development/README.md)
 - [Database and sample data](docs/database/README.md)
+- [Demo accounts and sign-in details](docs/demo-accounts/README.md)
 - [Application features and permissions](docs/application/README.md)
 - [Deployment guidance](docs/deployment/README.md)
 - [Security verification plan](docs/security-verification.md)

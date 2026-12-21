@@ -1,5 +1,6 @@
 """Validated, access-controlled storage for message attachments and user avatars."""
 
+import logging
 import os
 import re
 import time
@@ -16,7 +17,9 @@ from app.models.user import User
 from app.services.access import require_conversation_member
 from app.services.audit import record_event
 from app.views.files import StoredFileView
-from app.views.messaging import MessageView, iso_utc
+from app.views.messaging import MESSAGE_MAX_LENGTH, MessageView, iso_utc
+
+logger = logging.getLogger(__name__)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 MAX_AVATAR_BYTES = 2 * 1024 * 1024
@@ -112,7 +115,7 @@ def safe_file_path(storage_key: str) -> Path:
     return path
 
 
-def attachment_view(stored_file: StoredFile) -> StoredFileView:
+def attachment_view(stored_file: StoredFile, *, can_unshare: bool = False) -> StoredFileView:
     if stored_file.conversation_id is None:
         raise ValueError("Only conversation attachments have an attachment view.")
     base_url = f"/api/conversations/{stored_file.conversation_id}/attachments/{stored_file.id}"
@@ -125,6 +128,7 @@ def attachment_view(stored_file: StoredFile) -> StoredFileView:
         is_confidential=stored_file.is_confidential,
         created_at=iso_utc(stored_file.created_at),
         can_download=can_download,
+        can_unshare=can_unshare,
         preview_url=f"{base_url}/preview",
         download_url=base_url if can_download else None,
     )
@@ -138,7 +142,7 @@ def list_attachments(db: Session, user: User, conversation_id: int) -> list[Stor
         .order_by(StoredFile.id)
     ).all()
     return [
-        attachment_view(stored_file)
+        attachment_view(stored_file, can_unshare=stored_file.uploaded_by_user_id == user.id)
         for stored_file in files
     ]
 
@@ -151,8 +155,12 @@ def store_attachment(
     content: bytes,
     confidential: bool,
     source_ip: str,
+    caption: str = "",
 ) -> MessageView:
     conversation = require_conversation_member(db, user, conversation_id)
+    caption = caption.strip()
+    if len(caption) > MESSAGE_MAX_LENGTH:
+        raise HTTPException(status_code=422, detail="The message is too long.")
     if len(content) > MAX_ATTACHMENT_BYTES:
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The file is too large.")
     safe_name = _safe_filename(filename)
@@ -163,7 +171,7 @@ def store_attachment(
     message = Message(
         conversation_id=conversation.id,
         sender_id=user.id,
-        body=f"Shared an attachment: {safe_name}",
+        body=caption or f"Shared an attachment: {safe_name}",
         created_at=created_at,
     )
     try:
@@ -191,8 +199,6 @@ def store_attachment(
             details=f"Attachment uploaded to conversation {conversation.id} ({len(content)} bytes).",
         )
         db.commit()
-        db.refresh(stored_file)
-        db.refresh(message)
     except Exception:
         db.rollback()
         path.unlink(missing_ok=True)
@@ -213,17 +219,38 @@ def _conversation_attachment(
     user: User,
     conversation_id: int,
     file_id: int,
+    *,
+    lock: bool = False,
 ) -> StoredFile:
     conversation = require_conversation_member(db, user, conversation_id)
-    stored_file = db.scalar(
-        select(StoredFile).where(
-            StoredFile.id == file_id,
-            StoredFile.conversation_id == conversation.id,
-        )
+    query = select(StoredFile).where(
+        StoredFile.id == file_id,
+        StoredFile.conversation_id == conversation.id,
     )
+    stored_file = db.scalar(query.with_for_update() if lock else query)
     if stored_file is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found.")
     return stored_file
+
+
+def unshare_attachment(
+    db: Session, user: User, conversation_id: int, file_id: int, source_ip: str
+) -> None:
+    stored_file = _conversation_attachment(db, user, conversation_id, file_id, lock=True)
+    if stored_file.uploaded_by_user_id != user.id:
+        raise HTTPException(status_code=403, detail="Only the person who shared this file can unshare it.")
+    storage_key = stored_file.storage_key
+    db.delete(stored_file)
+    record_event(
+        db, event_type="attachment_unshared", organisation_id=user.organisation_id,
+        actor_user_id=user.id, source_ip=source_ip,
+        details=f"Attachment {file_id} removed from conversation {conversation_id}.",
+    )
+    db.commit()
+    try:
+        _remove_file(storage_key)
+    except OSError:
+        logger.exception("Could not remove the bytes for unshared attachment %d", file_id)
 
 
 def attachment_for_preview(
@@ -265,14 +292,7 @@ def reshare_attachment(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Choose a different conversation for internal sharing.",
         )
-    source_file = db.scalar(
-        select(StoredFile).where(
-            StoredFile.id == file_id,
-            StoredFile.conversation_id == source.id,
-        )
-    )
-    if source_file is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="File not found.")
+    source_file = _conversation_attachment(db, user, source.id, file_id, lock=True)
 
     content = safe_file_path(source_file.storage_key).read_bytes()
     storage_key = uuid.uuid4().hex

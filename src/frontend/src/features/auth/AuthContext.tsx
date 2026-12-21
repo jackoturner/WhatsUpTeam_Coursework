@@ -14,7 +14,7 @@ export type AuthState =
 
 interface AuthContextValue {
   state: AuthState;
-  login(username: string, password: string): Promise<void>;
+  login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;
   updateUser(user: User): void;
   /** Turns an API error into a message; an expired session sends the user to sign in. */
@@ -43,8 +43,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [api]);
 
   const login = useCallback(
-    async (username: string, password: string) => {
-      const user = await api.auth.login(username, password);
+    async (email: string, password: string) => {
+      const user = await api.auth.login(email, password);
       setState({ status: 'authenticated', user });
     },
     [api],

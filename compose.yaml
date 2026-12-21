@@ -50,16 +50,23 @@ services:
       - >-
         set -eu;
         MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP --host=database
-        --user="$$MYSQL_USER" --database="$$MYSQL_DATABASE" < /seed.sql;
-        cp /sample-attachment.txt /attachments/00000000000000000000000000000001;
-        chmod 644 /attachments/00000000000000000000000000000001
+        --user="$$MYSQL_USER" --database="$$MYSQL_DATABASE" < /demo/seed.sql;
+        copy_fixture() {
+          if [ ! -e "/attachments/$$2" ]; then
+            cp "/demo/$$1" "/attachments/$$2";
+            chmod 644 "/attachments/$$2";
+          fi;
+        };
+        copy_fixture sample-attachment.txt 00000000000000000000000000000001;
+        copy_fixture vanguard-merger-brief.txt 00000000000000000000000000000002;
+        copy_fixture treasury-audit-notes.txt 00000000000000000000000000000003;
+        copy_fixture harbour-desk-checklist.txt 00000000000000000000000000000004
     environment:
       MYSQL_DATABASE: ${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}
       MYSQL_USER: ${MYSQL_USER:?Set MYSQL_USER in .env}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
     volumes:
-      - ./infrastructure/database/dev/seed.sql:/seed.sql:ro
-      - ./infrastructure/database/dev/sample-attachment.txt:/sample-attachment.txt:ro
+      - ./infrastructure/database/dev:/demo:ro
       - attachments_data:/attachments
     depends_on:
       backend:
@@ -80,6 +87,7 @@ services:
       DB_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
       SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
       ATTACHMENT_STORAGE_PATH: /var/lib/whatsup/attachments
+      EXTERNAL_ORGANISATION_DOMAINS: ${EXTERNAL_ORGANISATION_DOMAINS:-}
     volumes:
       - attachments_data:/var/lib/whatsup/attachments
     depends_on:

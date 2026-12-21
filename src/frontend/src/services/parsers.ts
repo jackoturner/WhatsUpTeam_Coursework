@@ -5,6 +5,10 @@ import type {
   ChatGroup,
   ChatMessage,
   Contact,
+  ExternalMessage,
+  ExternalPolicy,
+  ExternalReport,
+  ExternalThread,
   GroupMember,
   ManagedUser,
   MessageAttachment,
@@ -36,6 +40,64 @@ function asRecord(value: unknown): JsonRecord {
   return value;
 }
 
+export function parseExternalThread(value: unknown): ExternalThread {
+  const record = asRecord(value);
+  const status = readString(record, 'status');
+  if (status !== 'pending' && status !== 'accepted' && status !== 'declined'
+    && status !== 'cancelled' && status !== 'revoked' && status !== 'blocked') throw new TypeError('Invalid request status.');
+  return {
+    id: readNumber(record, 'id'), contact: readString(record, 'contact'),
+    address: readNullableString(record, 'address'), status, incoming: readBoolean(record, 'incoming'),
+    organisation: readNullableString(record, 'organisation'),
+    introduction: readNullableString(record, 'introduction'),
+    last_message: readNullableString(record, 'last_message'),
+    last_message_at: readNullableString(record, 'last_message_at'),
+  };
+}
+
+export function parseExternalPolicy(value: unknown): ExternalPolicy {
+  const record = asRecord(value);
+  const mode = readString(record, 'mode');
+  if (mode !== 'disabled' && mode !== 'trusted' && mode !== 'registered') throw new TypeError('Invalid external policy.');
+  const domains = (key: string) => readArray(record, key).map((domain) => {
+    if (typeof domain !== 'string') throw new TypeError('Invalid external domain.');
+    return domain;
+  });
+  return { mode, trusted_domains: domains('trusted_domains'), registered_domains: domains('registered_domains') };
+}
+
+export function parseExternalInbox(value: unknown) {
+  const record = asRecord(value);
+  return { domain: readNullableString(record, 'domain'), threads: readArray(record, 'threads').map(parseExternalThread) };
+}
+
+export function parseExternalMessage(value: unknown): ExternalMessage {
+  const record = asRecord(value);
+  return {
+    id: readNumber(record, 'id'), body: readString(record, 'body'),
+    created_at: readString(record, 'created_at'), is_mine: readBoolean(record, 'is_mine'),
+  };
+}
+
+export function parseExternalReport(value: unknown): ExternalReport {
+  const record = asRecord(value);
+  const kind = readString(record, 'kind');
+  if (kind !== 'request' && kind !== 'message') throw new TypeError('Invalid external report kind.');
+  return {
+    id: readNumber(record, 'id'), kind, sender: readString(record, 'sender'), reporter: readString(record, 'reporter'),
+    domain: readNullableString(record, 'domain'), reason: readString(record, 'reason'),
+    body: readNullableString(record, 'body'), blocked: readBoolean(record, 'blocked'),
+    user_blocked: readBoolean(record, 'user_blocked'),
+  };
+}
+
+export function parseExternalList<T>(parse: (item: unknown) => T) {
+  return (value: unknown): T[] => {
+    if (!Array.isArray(value)) throw new TypeError('Expected a list.');
+    return value.map(parse);
+  };
+}
+
 function isRole(value: string): value is Role {
   return (ROLES as readonly string[]).includes(value);
 }
@@ -60,6 +122,7 @@ export function parseUser(value: unknown): User {
   return {
     id: readNumber(record, 'id'),
     username: readString(record, 'username'),
+    email: readNullableString(record, 'email'),
     display_name: readString(record, 'display_name'),
     role,
     organisation: parseOrganisation(readRecord(record, 'organisation')),
@@ -112,6 +175,7 @@ export function parseContact(value: unknown): Contact {
   return {
     id: readNumber(record, 'id'),
     username: readString(record, 'username'),
+    email: readNullableString(record, 'email'),
     display_name: readString(record, 'display_name'),
     role,
     avatar_url: sameOriginUrl(record, 'avatar_url'),
@@ -194,6 +258,7 @@ export function parseAttachment(value: unknown): MessageAttachment {
     is_confidential: isConfidential,
     created_at: readString(record, 'created_at'),
     can_download: canDownload,
+    can_unshare: record.can_unshare === undefined ? false : readBoolean(record, 'can_unshare'),
     preview_url: previewUrl,
     download_url: downloadUrl,
   };
@@ -244,6 +309,7 @@ export function parseManagedUser(value: unknown): ManagedUser {
   return {
     id: readNumber(record, 'id'),
     username: readString(record, 'username'),
+    email: readNullableString(record, 'email'),
     display_name: readString(record, 'display_name'),
     role,
     is_active: readBoolean(record, 'is_active'),

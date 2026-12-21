@@ -9,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import get_db
 from app.main import app
 from app.models.auth_session import AuthSession
+from app.models.audit_event import AuditEvent
 from app.models.base import Base
 from app.models.organisation import Organisation
 from app.models.user import User
@@ -19,6 +20,7 @@ from app.services.auth import (
     SESSION_COOKIE,
     hash_password,
     login_rate_limiter,
+    registration_rate_limiter,
     verify_password,
 )
 
@@ -39,6 +41,7 @@ def database():
             User(
                 id=1,
                 username="testuser",
+                email="testuser@sample.test",
                 display_name="Test User",
                 password_hash=hash_password("correct horse battery staple"),
                 role="employee",
@@ -57,6 +60,7 @@ def client(database):
         yield database
 
     login_rate_limiter.reset()
+    registration_rate_limiter.reset()
     app.dependency_overrides[get_db] = override_db
     with TestClient(app, base_url="https://testserver") as test_client:
         yield test_client
@@ -69,6 +73,99 @@ def csrf_headers(client: TestClient) -> dict[str, str]:
     token = client.cookies.get(CSRF_COOKIE)
     assert token is not None
     return {CSRF_HEADER: token}
+
+
+@pytest.fixture
+def registration():
+    return {
+        "organisation_name": "  Test Organisation  ",
+        "display_name": "  New Admin  ",
+        "email": "NEW.ADMIN@NEWCO.TEST",
+        "password": "New test workspace password",
+    }
+
+
+def test_registration_creates_isolated_workspace_and_can_assign_another_admin(client, database, registration):
+    response = client.post("/api/auth/register", json=registration, headers=csrf_headers(client))
+
+    assert response.status_code == 201
+    owner = response.json()
+    assert owner["role"] == "org_admin"
+    assert owner["email"] == "new.admin@newco.test"
+    assert owner["display_name"] == "New Admin"
+    assert owner["organisation"]["name"] == "Test Organisation"
+    assert owner["organisation"]["id"] != 1
+    assert client.get("/api/auth/me").json() == owner
+    stored_user = database.get(User, owner["id"])
+    assert verify_password(registration["password"], stored_user.password_hash)
+    event = database.scalar(select(AuditEvent))
+    assert event.event_type == "organisation_registered"
+    assert event.organisation_id == owner["organisation"]["id"]
+    assert registration["password"] not in event.details
+
+    headers = {CSRF_HEADER: client.cookies[CSRF_COOKIE]}
+    assert client.patch("/api/admin/users/1", json={"role": "org_admin"}, headers=headers).status_code == 404
+    assert [user["email"] for user in client.get("/api/admin/users").json()["users"]] == ["new.admin@newco.test"]
+
+    member = client.post(
+        "/api/admin/users", headers=headers,
+        json={"email": "team.admin@newco.test", "display_name": "Team Admin", "password": "Another workspace password"},
+    )
+    assert member.status_code == 201
+    promoted = client.patch(
+        f"/api/admin/users/{member.json()['id']}", headers=headers, json={"role": "org_admin"},
+    )
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "org_admin"
+
+
+def test_registration_rolls_back_new_organisation_when_email_is_taken(client, database, registration):
+    response = client.post(
+        "/api/auth/register", json={**registration, "email": "TestUser@Sample.Test"}, headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 409
+    assert list(database.scalars(select(Organisation.id))) == [1]
+    assert database.scalar(select(AuditEvent)) is None
+    assert SESSION_COOKIE not in client.cookies
+
+
+def test_registration_requires_csrf_token(client, registration):
+    assert client.post("/api/auth/register", json=registration).status_code == 403
+
+
+@pytest.mark.parametrize("invalid_fields", [
+    {"organisation_id": 1},
+    {"role": "org_admin"},
+    {"organisation_name": "   "},
+    {"password": "too-short"},
+    {"email": "not-an-email"},
+])
+def test_invalid_registration_does_not_echo_credentials(client, database, registration, invalid_fields):
+    payload = {**registration, **invalid_fields}
+    response = client.post("/api/auth/register", json=payload, headers=csrf_headers(client))
+    assert response.status_code == 422
+    assert payload["password"] not in response.text
+    assert list(database.scalars(select(Organisation.id))) == [1]
+
+
+def test_registration_is_rate_limited(client, registration):
+    headers = csrf_headers(client)
+    for _ in range(5):
+        assert client.post(
+            "/api/auth/register", json={**registration, "email": "testuser@sample.test"}, headers=headers,
+        ).status_code == 409
+    response = client.post("/api/auth/register", json=registration, headers=headers)
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "60"
+
+
+def test_managed_domain_cannot_be_claimed_by_public_registration(client, registration, monkeypatch):
+    monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"sample.test":1}')
+    response = client.post(
+        "/api/auth/register", json={**registration, "email": "unused@sample.test"}, headers=csrf_headers(client),
+    )
+    assert response.status_code == 403
 
 
 def test_password_hash_is_adaptive_and_verifies_without_storing_plaintext():
@@ -84,7 +181,7 @@ def test_password_hash_is_adaptive_and_verifies_without_storing_plaintext():
 def test_login_sets_secure_session_and_authenticated_user_is_retrievable(client, database):
     response = client.post(
         "/api/auth/login",
-        json={"username": "TESTUSER", "password": "correct horse battery staple"},
+        json={"email": "  TESTUSER@SAMPLE.TEST  ", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
 
@@ -92,6 +189,7 @@ def test_login_sets_secure_session_and_authenticated_user_is_retrievable(client,
     assert response.json() == {
         "id": 1,
         "username": "testuser",
+        "email": "testuser@sample.test",
         "display_name": "Test User",
         "role": "employee",
         "organisation": {"id": 1, "name": "Test Organisation"},
@@ -111,16 +209,17 @@ def test_login_sets_secure_session_and_authenticated_user_is_retrievable(client,
 
 
 @pytest.mark.parametrize(
-    ("username", "password"),
+    ("email", "password"),
     [
-        ("testuser", "wrong password"),
-        ("unknownuser", "wrong password"),
+        ("testuser@sample.test", "wrong password"),
+        ("unknownuser@sample.test", "wrong password"),
+        ("testuser", "correct horse battery staple"),
     ],
 )
-def test_invalid_credentials_have_the_same_safe_response(client, username, password):
+def test_invalid_credentials_have_the_same_safe_response(client, email, password):
     response = client.post(
         "/api/auth/login",
-        json={"username": username, "password": password},
+        json={"email": email, "password": password},
         headers=csrf_headers(client),
     )
 
@@ -138,7 +237,7 @@ def test_unauthenticated_user_is_rejected(client):
 def test_login_requires_csrf_token(client):
     response = client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
     )
 
     assert response.status_code == 403
@@ -147,7 +246,7 @@ def test_login_requires_csrf_token(client):
 def test_logout_revokes_database_session_and_clears_cookies(client, database):
     client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
     csrf_token = client.cookies.get(CSRF_COOKIE)
@@ -162,7 +261,7 @@ def test_logout_revokes_database_session_and_clears_cookies(client, database):
 def test_authenticated_user_can_update_their_display_name(client, database):
     client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
 
@@ -185,7 +284,7 @@ def test_authenticated_user_can_update_their_display_name(client, database):
 def test_password_change_requires_current_password_and_revokes_sessions(client, database):
     client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
 
@@ -205,12 +304,12 @@ def test_password_change_requires_current_password_and_revokes_sessions(client, 
 
     old_password = client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
     new_password = client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "a different strong password"},
+        json={"email": "testuser@sample.test", "password": "a different strong password"},
         headers=csrf_headers(client),
     )
 
@@ -221,7 +320,7 @@ def test_password_change_requires_current_password_and_revokes_sessions(client, 
 def test_password_change_rejects_wrong_current_and_weak_or_reused_password(client):
     client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
 
@@ -252,7 +351,7 @@ def test_password_change_rejects_wrong_current_and_weak_or_reused_password(clien
 def test_expired_session_is_rejected_and_removed(client, database):
     client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=csrf_headers(client),
     )
     session = database.scalar(select(AuthSession))
@@ -271,14 +370,14 @@ def test_login_attempts_are_rate_limited(client):
     for _ in range(5):
         response = client.post(
             "/api/auth/login",
-            json={"username": "unknownuser", "password": "wrong password"},
+            json={"email": "unknownuser@sample.test", "password": "wrong password"},
             headers=headers,
         )
         assert response.status_code == 401
 
     limited_response = client.post(
         "/api/auth/login",
-        json={"username": "testuser", "password": "correct horse battery staple"},
+        json={"email": "testuser@sample.test", "password": "correct horse battery staple"},
         headers=headers,
     )
 

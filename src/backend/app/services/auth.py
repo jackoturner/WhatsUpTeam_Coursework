@@ -9,11 +9,15 @@ from collections import deque
 
 from fastapi import HTTPException, Request, Response, WebSocket, status
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.auth_session import AuthSession
+from app.identity import account_handle, email_available_to_workspace
+from app.models.organisation import Organisation
 from app.models.user import User
 from app.services.audit import record_event
+from app.views.auth import RegisterOrganisationRequest
 
 SESSION_COOKIE = "session_token"
 CSRF_COOKIE = "csrf_token"
@@ -21,7 +25,7 @@ CSRF_HEADER = "X-CSRF-Token"
 SESSION_DURATION_SECONDS = 8 * 60 * 60
 PASSWORD_HASH_ITERATIONS = 600_000
 PASSWORD_HASH_ALGORITHM = "pbkdf2_sha256"
-LOGIN_FAILURE = "Invalid username or password."
+LOGIN_FAILURE = "Invalid email or password."
 LOGIN_WINDOW_SECONDS = 60
 LOGIN_ATTEMPT_LIMIT = 5
 MAX_TRACKED_CLIENTS = 10_000
@@ -96,13 +100,48 @@ def set_csrf_cookie(response: Response, token: str | None = None) -> str:
     return csrf_token
 
 
-def authenticate(db: Session, username: str, password: str) -> User:
-    normalized_username = username.strip().casefold()
-    user = db.scalar(select(User).where(User.username == normalized_username))
+def authenticate(db: Session, email: str, password: str) -> User:
+    user = db.scalar(select(User).where(User.email == email.strip().lower()))
     encoded_hash = user.password_hash if user is not None else _DUMMY_HASH
     password_valid = verify_password(password, encoded_hash)
     if user is None or not user.is_active or not password_valid:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LOGIN_FAILURE)
+    return user
+
+
+def register_organisation(
+    db: Session, payload: RegisterOrganisationRequest, response: Response, source_ip: str
+) -> User:
+    if not email_available_to_workspace(payload.email, None):
+        raise HTTPException(status_code=403, detail="This email domain is managed by an existing workspace.")
+    organisation = Organisation(name=payload.organisation_name)
+    user = User(
+        organisation=organisation,
+        username=account_handle(payload.email),
+        email=payload.email,
+        display_name=payload.display_name,
+        password_hash=hash_password(payload.password),
+        role="org_admin",
+        is_active=True,
+    )
+    db.add(user)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Email is already in use."
+        ) from None
+
+    record_event(
+        db,
+        event_type="organisation_registered",
+        organisation_id=organisation.id,
+        actor_user_id=user.id,
+        source_ip=source_ip,
+        details="Organisation registered and its first administrator created.",
+    )
+    create_session(db, user, response)
     return user
 
 
@@ -260,3 +299,4 @@ class LoginRateLimiter:
 
 
 login_rate_limiter = LoginRateLimiter()
+registration_rate_limiter = LoginRateLimiter()

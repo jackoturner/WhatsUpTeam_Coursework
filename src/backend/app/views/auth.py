@@ -3,12 +3,29 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.models.user import User
+from app.identity import AccountEmail
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(min_length=1, max_length=32)
+    email: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=128)
 
+
+class RegisterOrganisationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    organisation_name: str = Field(min_length=1, max_length=100)
+    display_name: str = Field(min_length=1, max_length=100)
+    email: AccountEmail
+    password: str = Field(min_length=12, max_length=128, repr=False)
+
+    @field_validator("organisation_name", "display_name")
+    @classmethod
+    def check_name(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Name must not be blank.")
+        return stripped
 
 class ProfileUpdateRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=100)
@@ -39,6 +56,7 @@ class UserView(BaseModel):
 
     id: int
     username: str
+    email: str | None
     display_name: str
     role: Literal["employee", "group_manager", "org_admin"]
     organisation: OrganisationView

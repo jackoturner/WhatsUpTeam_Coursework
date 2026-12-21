@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import Button from '../../../components/Button';
+import Notice from '../../../components/Notice';
+import Modal from '../../../components/Modal';
 import { AttachmentPreviewDialog, ReshareAttachmentDialog } from '../../../components/AttachmentDialogs';
 import PageHeader from '../../../components/PageHeader';
 import { useAuth } from '../../../features/auth/AuthContext';
@@ -55,6 +57,8 @@ export default function FilesScreen() {
   const [previewingAttachment, setPreviewingAttachment] = useState<MessageAttachment | null>(null);
   const [resharingFile, setResharingFile] = useState<LibraryFile | null>(null);
   const [shareProblem, setShareProblem] = useState<string | null>(null);
+  const [unsharingFile, setUnsharingFile] = useState<LibraryFile | null>(null);
+  const [unsharing, setUnsharing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -123,6 +127,7 @@ export default function FilesScreen() {
             status: 'ready',
             items: [...current.items, {
               ...uploaded,
+              can_unshare: true,
               conversation_id: conversation.id,
               conversation_name: conversation.name,
             }],
@@ -144,15 +149,40 @@ export default function FilesScreen() {
     setProblem(null);
     setNotice(null);
     try {
-      await api.chats.reshareAttachment(file.conversation_id, file.id, targetConversationId);
+      const message = await api.chats.reshareAttachment(file.conversation_id, file.id, targetConversationId);
       const target = conversations.status === 'ready'
         ? conversations.items.find((conversation) => conversation.id === targetConversationId)
         : undefined;
+      if (target !== undefined) {
+        setFiles((current) => current.status === 'ready' ? {
+          status: 'ready',
+          items: [...current.items, ...message.attachments.map((attachment) => ({
+            ...attachment, can_unshare: true, conversation_id: target.id, conversation_name: target.name,
+          }))],
+        } : current);
+      }
       setNotice(`Attachment shared with ${target?.name ?? 'the selected conversation'}.`);
       return true;
     } catch (error) {
       setShareProblem(handleError(error));
       return false;
+    }
+  }
+
+  async function unshareFile(file: LibraryFile) {
+    setUnsharing(true);
+    setShareProblem(null);
+    try {
+      await api.chats.unshareAttachment(file.conversation_id, file.id);
+      setFiles((current) => current.status === 'ready'
+        ? { status: 'ready', items: current.items.filter((item) => item.id !== file.id) }
+        : current);
+      setUnsharingFile(null);
+      setNotice('File unshared from the conversation.');
+    } catch (error) {
+      setShareProblem(handleError(error));
+    } finally {
+      setUnsharing(false);
     }
   }
 
@@ -172,6 +202,7 @@ export default function FilesScreen() {
       </div>
       {problem !== null && <p className={styles.error} role="alert">{problem}</p>}
       {notice !== null && <p className={styles.success} role="status">{notice}</p>}
+      <Notice>Confidential files are preview-only and can be shared internally. Non-confidential files can be downloaded.</Notice>
 
       <section className={styles.card} aria-label="Files and attachments">
         <form className={styles.filters} onSubmit={submitFilters}>
@@ -269,6 +300,14 @@ export default function FilesScreen() {
                         >
                           Share
                         </Button>
+                        {file.can_unshare && (
+                          <Button variant="ghost" onClick={() => {
+                            setShareProblem(null);
+                            setUnsharingFile(file);
+                          }}>
+                            Unshare
+                          </Button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -301,6 +340,19 @@ export default function FilesScreen() {
           onShare={(targetConversationId) => reshareFile(resharingFile, targetConversationId)}
         />
       )}
+      <Modal open={unsharingFile !== null} title="Unshare file" onClose={() => {
+        if (!unsharing) setUnsharingFile(null);
+      }}>
+        {unsharingFile !== null && (
+          <>
+            <p>Remove <strong>{unsharingFile.filename}</strong> from <strong>{unsharingFile.conversation_name}</strong>? Members will lose access to this copy.</p>
+            {shareProblem !== null && <Notice tone="error">{shareProblem}</Notice>}
+            <Button variant="danger" disabled={unsharing} onClick={() => void unshareFile(unsharingFile)}>
+              {unsharing ? 'Unsharing…' : 'Unshare file'}
+            </Button>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

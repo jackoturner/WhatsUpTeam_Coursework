@@ -135,7 +135,7 @@ export default function SettingsScreen() {
           )}
         </div>
         <dl className={styles.identity}>
-          <div><dt>Username</dt><dd>{currentUser.username}</dd></div>
+          <div><dt>Email address</dt><dd>{currentUser.email ?? "Email not assigned"}</dd></div>
           <div><dt>Organisation</dt><dd>{currentUser.organisation.name}</dd></div>
           <div><dt>Role</dt><dd>{roleLabel(currentUser.role)}</dd></div>
         </dl>

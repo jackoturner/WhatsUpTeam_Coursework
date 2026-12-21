@@ -45,7 +45,7 @@ export default function ContactsScreen() {
     const needle = query.trim().toLowerCase();
     if (needle === '') return load.contacts;
     return load.contacts.filter((contact) =>
-      [contact.display_name, contact.username, roleLabel(contact.role)]
+      [contact.display_name, contact.email ?? '', roleLabel(contact.role)]
         .some((value) => value.toLowerCase().includes(needle)),
     );
   }, [load, query]);
@@ -79,7 +79,7 @@ export default function ContactsScreen() {
         autoComplete="off"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search by name, username or role"
+        placeholder="Search by name, email or role"
       />
 
       {problem !== null && <p className={styles.notice} role="alert">{problem}</p>}
@@ -99,7 +99,7 @@ export default function ContactsScreen() {
               </span>
               <span className={styles.details}>
                 <strong>{contact.display_name}</strong>
-                <span>@{contact.username} · {roleLabel(contact.role)}</span>
+                <span>{contact.email ? `${contact.email} · ` : ''}{roleLabel(contact.role)}</span>
               </span>
               <Button
                 variant="ghost"

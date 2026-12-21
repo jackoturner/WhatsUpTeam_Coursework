@@ -15,13 +15,22 @@ from app.services.auth import (
     create_session,
     current_user,
     login_rate_limiter,
+    register_organisation,
+    registration_rate_limiter,
     revoke_session,
     set_csrf_cookie,
     update_display_name,
     verify_csrf,
 )
 from app.services.access import client_ip
-from app.views.auth import LoginRequest, PasswordChangeRequest, ProfileUpdateRequest, UserView, user_view
+from app.views.auth import (
+    LoginRequest,
+    PasswordChangeRequest,
+    ProfileUpdateRequest,
+    RegisterOrganisationRequest,
+    UserView,
+    user_view,
+)
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -51,9 +60,31 @@ def login(
             headers={"Retry-After": "60"},
         )
 
-    user = authenticate(db, credentials.username, credentials.password)
+    user = authenticate(db, credentials.email, credentials.password)
     create_session(db, user, response)
     return user_view(user)
+
+
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    response_model=UserView,
+    dependencies=[Depends(verify_csrf)],
+)
+def register(
+    payload: RegisterOrganisationRequest,
+    request: Request,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> UserView:
+    source_ip = client_ip(request)
+    if not registration_rate_limiter.allow(source_ip):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts. Please wait before trying again.",
+            headers={"Retry-After": "60"},
+        )
+    return user_view(register_organisation(db, payload, response, source_ip))
 
 
 @router.get("/me", response_model=UserView)

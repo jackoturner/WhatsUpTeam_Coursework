@@ -15,13 +15,14 @@ import ContactsScreen from './screens/contacts/ContactsScreen';
 import FilesScreen from './screens/files/FilesScreen';
 import GroupsScreen from './screens/groups/GroupsScreen';
 import LoginScreen from './screens/login/LoginScreen';
+import RegisterScreen from './screens/login/RegisterScreen';
 import NotFoundScreen from './screens/notfound/NotFoundScreen';
 import ReportingScreen from './screens/reporting/ReportingScreen';
 import SettingsScreen from './screens/settings/SettingsScreen';
 
 // Every route missing from this list needs a session, so new screens are protected by default.
-const PUBLIC_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'not_found', 'forbidden']);
-const GUEST_ONLY_ROUTES: ReadonlySet<Route['name']> = new Set(['login']);
+const PUBLIC_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'register', 'not_found', 'forbidden']);
+const GUEST_ONLY_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'register']);
 const ADMIN_ROUTES: ReadonlySet<Route['name']> = new Set([
   'audit',
   'admin_users',
@@ -40,6 +41,8 @@ function Screen({ route, search }: { route: Route; search: URLSearchParams }) {
   switch (route.name) {
     case 'login':
       return <LoginScreen search={search} />;
+    case 'register':
+      return <RegisterScreen />;
     case 'forbidden':
       return <AccessDeniedScreen />;
     case 'not_found':
@@ -57,6 +60,8 @@ function Screen({ route, search }: { route: Route; search: URLSearchParams }) {
       return <AdminOrganisationScreen />;
     case 'chats':
       return <ChatsScreen conversationId={route.conversationId} />;
+    case 'external':
+      return <Redirect to="/chats?new=1" />;
     case 'files':
       return <FilesScreen />;
     case 'contacts':

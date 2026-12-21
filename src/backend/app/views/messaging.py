@@ -43,6 +43,7 @@ class ConversationList(BaseModel):
 class ContactView(BaseModel):
     id: int
     username: str
+    email: str | None
     display_name: str
     role: Literal["employee", "group_manager", "org_admin"]
     avatar_url: str | None

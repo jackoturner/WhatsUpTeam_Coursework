@@ -12,7 +12,7 @@
 }
 
 .tab {
-  min-height: 39px;
+  min-height: 42px;
   margin-bottom: -1px;
   padding: 8px 3px;
   border: 0;
@@ -45,6 +45,46 @@
   box-shadow: var(--shadow-sm);
 }
 
+.panel {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.status {
+  display: inline-flex;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-info);
+  background: var(--color-info-bg);
+  font-weight: 650;
+}
+
+.status[data-status="open"] {
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+}
+
+.status[data-status="resolved"] {
+  color: var(--color-success);
+  background: var(--color-success-bg);
+}
+
+.reportMessage {
+  max-width: 65ch;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-weight: 650;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -70,7 +110,7 @@
 }
 
 .toolbar select,
-.table select {
+.review select {
   min-height: 36px;
   padding: 6px 9px;
   border: 1px solid #aebdcd;

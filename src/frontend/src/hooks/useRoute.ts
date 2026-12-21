@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 
 export type WorkspaceRouteName =
   | 'chats'
+  | 'external'
   | 'files'
   | 'contacts'
   | 'groups'
@@ -17,13 +18,15 @@ export type WorkspaceRouteName =
 export type Route =
   | { name: 'chats'; conversationId?: string }
   | { name: Exclude<WorkspaceRouteName, 'chats'> }
-  | { name: 'login' | 'not_found' | 'forbidden' };
+  | { name: 'login' | 'register' | 'not_found' | 'forbidden' };
 
 const STATIC_ROUTES: Record<string, Route> = {
   '/': { name: 'chats' },
   '/chats': { name: 'chats' },
+  '/new-message': { name: 'external' },
   '/chat': { name: 'chats' },
   '/login': { name: 'login' },
+  '/register': { name: 'register' },
   '/files': { name: 'files' },
   '/contacts': { name: 'contacts' },
   '/groups': { name: 'groups' },

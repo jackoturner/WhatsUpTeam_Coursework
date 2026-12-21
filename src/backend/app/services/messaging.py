@@ -127,6 +127,7 @@ def list_contacts(db: Session, user: User) -> list[ContactView]:
         ContactView(
             id=contact.id,
             username=contact.username,
+            email=contact.email,
             display_name=contact.display_name,
             role=contact.role,
             avatar_url=contact.avatar_url,

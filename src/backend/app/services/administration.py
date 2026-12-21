@@ -3,6 +3,8 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.identity import account_handle, email_available_to_workspace
+
 from app.models.organisation import Organisation
 from app.models.auth_session import AuthSession
 from app.models.user import User
@@ -18,7 +20,7 @@ def list_users(db: Session, admin: User) -> list[ManagedUserView]:
     users = db.scalars(
         select(User)
         .where(User.organisation_id == admin.organisation_id)
-        .order_by(User.username)
+        .order_by(User.display_name, User.id)
     ).all()
     return [ManagedUserView.model_validate(user) for user in users]
 
@@ -30,8 +32,11 @@ def create_user(
     source_ip: str,
 ) -> ManagedUserView:
     require_org_admin(admin)
+    if not email_available_to_workspace(payload.email, admin.organisation_id):
+        raise HTTPException(status_code=403, detail="This email domain is managed by another workspace.")
     user = User(
-        username=payload.username,
+        username=account_handle(payload.email),
+        email=payload.email,
         display_name=payload.display_name,
         password_hash=hash_password(payload.password),
         role=payload.role,
@@ -44,7 +49,7 @@ def create_user(
         db.flush()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username is already in use.") from None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already in use.") from None
     record_event(
         db,
         event_type="user_created",
@@ -82,6 +87,12 @@ def update_user(
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
 
+    if payload.email is not None:
+        if user.email is not None and user.email != payload.email:
+            raise HTTPException(status_code=409, detail="This account already has a sign-in email.")
+        if not email_available_to_workspace(payload.email, admin.organisation_id):
+            raise HTTPException(status_code=403, detail="This email domain is managed by another workspace.")
+
     next_role = payload.role if payload.role is not None else user.role
     next_active = payload.is_active if payload.is_active is not None else user.is_active
     is_losing_last_admin = (
@@ -106,6 +117,8 @@ def update_user(
 
     user.role = next_role
     user.is_active = next_active
+    if payload.email is not None:
+        user.email = payload.email
     if not next_active:
         db.execute(delete(AuthSession).where(AuthSession.user_id == user.id))
     record_event(
@@ -114,9 +127,13 @@ def update_user(
         organisation_id=admin.organisation_id,
         actor_user_id=admin.id,
         source_ip=source_ip,
-        details=f"User {user.id} role or account status updated.",
+        details=f"User {user.id} account updated.",
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email is already in use.") from None
     db.refresh(user)
     return ManagedUserView.model_validate(user)
 

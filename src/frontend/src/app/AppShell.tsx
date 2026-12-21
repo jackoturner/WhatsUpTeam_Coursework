@@ -1,20 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import mascotImage from '../assets/whatsup-teams-mascot.png';
-import Button from '../components/Button';
+import mascot from '../assets/whatsup-teams-mascot.png';
 import Link from '../components/Link';
 import { useAuth } from '../features/auth/AuthContext';
 import type { Route } from '../hooks/useRoute';
-import { navigate } from '../hooks/useRoute';
 import styles from './AppShell.module.css';
 
-interface AppShellProps {
-  route: Route;
-  children: ReactNode;
-}
-
-const ROUTE_TITLES: Record<Route['name'], string> = {
+const TITLES: Record<Route['name'], string> = {
   chats: 'Messages',
+  external: 'External messages',
   files: 'File library',
   contacts: 'Contacts',
   groups: 'Groups',
@@ -23,153 +17,140 @@ const ROUTE_TITLES: Record<Route['name'], string> = {
   audit: 'Security audit',
   admin_users: 'User management',
   admin_roles: 'Roles and permissions',
-  admin_organisation: 'Organisation settings',
+  admin_organisation: 'Organisation',
   login: 'Sign in',
+  register: 'Register an organisation',
   not_found: 'Page not found',
   forbidden: 'Access denied',
 };
 
-export default function AppShell({ route, children }: AppShellProps) {
+const WORKSPACE = [
+  { route: 'chats', to: '/chats', icon: 'M3 4h18v12H8l-5 4V4Z' },
+  { route: 'files', to: '/files', icon: 'M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6' },
+  { route: 'contacts', to: '/contacts', icon: 'M8 8a4 4 0 1 0 8 0 4 4 0 0 0-8 0Z M4 21a8 8 0 0 1 16 0' },
+  { route: 'groups', to: '/groups', icon: 'M5 8a3 3 0 1 0 6 0 3 3 0 0 0-6 0Z M2 20a6 6 0 0 1 12 0 M15 5a3 3 0 0 1 0 6 M16 14a6 6 0 0 1 6 6' },
+] as const;
+
+const ADMINISTRATION = [
+  { route: 'admin_users', to: '/admin/users', icon: WORKSPACE[2].icon },
+  { route: 'admin_roles', to: '/admin/roles', icon: 'M12 2l8 4v6c0 5-4 8-8 10-4-2-8-5-8-10V6l8-4Z M9 12l2 2 4-4' },
+  { route: 'admin_organisation', to: '/admin/organisation', icon: 'M5 21V3h14v18H5z M9 7h1 M14 7h1 M9 11h1 M14 11h1 M9 21v-6h6v6' },
+  { route: 'audit', to: '/admin/audit', icon: 'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5' },
+] as const;
+
+const settingsIcon = 'M12 4a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z M4 20a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6 M9 20h6';
+
+function NavIcon({ path }: { path: string }) {
+  return (
+    <svg className={styles.navIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  );
+}
+
+export default function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const { state, logout } = useAuth();
+  const [menuCollapsed, setMenuCollapsed] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountRef = useRef<HTMLDetailsElement>(null);
   const user = state.status === 'authenticated' ? state.user : null;
-  const isWorkspace = user !== null && route.name !== 'login' && route.name !== 'not_found';
+  const authForm = route.name === 'login' || route.name === 'register';
 
   useEffect(() => {
-    document.title = `${ROUTE_TITLES[route.name]} · What's Up Teams`;
+    document.title = `${TITLES[route.name]} · What's Up Teams`;
     mainRef.current?.focus();
-    setAccountMenuOpen(false);
+    if (accountRef.current) accountRef.current.open = false;
   }, [route.name]);
 
-  useEffect(() => {
-    if (!accountMenuOpen) return;
-    function closeOnEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setAccountMenuOpen(false);
-    }
-    document.addEventListener('keydown', closeOnEscape);
-    return () => document.removeEventListener('keydown', closeOnEscape);
-  }, [accountMenuOpen]);
-
-  if (!isWorkspace || user === null) {
+  if (user === null || authForm || route.name === 'not_found') {
     return (
       <div className={styles.publicShell}>
         <a className={styles.skip} href="#main">Skip to content</a>
-        {route.name !== 'login' && (
+        {!authForm && (
           <header className={styles.publicHeader}>
             <Link to="/" className={styles.publicBrand}>What&apos;s Up Teams</Link>
-            {route.name !== 'not_found' && <Link to="/login" className={styles.signIn}>Sign in</Link>}
+            {user === null && <Link to="/login">Sign in</Link>}
           </header>
         )}
-        <main
-          id="main"
-          ref={mainRef}
-          tabIndex={-1}
-          className={route.name === 'login' ? styles.loginMain : styles.publicMain}
-        >
+        <main id="main" ref={mainRef} tabIndex={-1} className={authForm ? styles.authMain : styles.publicMain}>
           {children}
         </main>
       </div>
     );
   }
 
-  const initials = user.display_name
-    .split(/\s+/)
-    .map((part) => part[0] ?? '')
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
+  const initials = user.display_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const isAdmin = user.role === 'org_admin';
-  const roleLabel = isAdmin ? 'IT Administrator' : user.role === 'group_manager' ? 'Group Manager' : 'Employee';
-
-
+  const renderNav = (items: readonly { route: Route['name']; to: string; icon: string }[]) => (
+    <ul className={styles.navList}>
+      {items.map((item) => (
+        <li key={item.route}>
+          <Link to={item.to} className={styles.navLink} aria-label={TITLES[item.route]}
+            title={menuCollapsed ? TITLES[item.route] : undefined}
+            aria-current={route.name === item.route ? 'page' : undefined}>
+            <NavIcon path={item.icon} />
+            <span>{TITLES[item.route]}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <div className={styles.shell}>
+    <div className={`${styles.shell} ${menuCollapsed ? styles.menuCollapsed : ''}`}>
       <a className={styles.skip} href="#main">Skip to content</a>
+      <Link to="/chats" className={styles.brand} aria-label="What's Up Teams">
+        <img src={mascot} alt="" />
+        <span>What&apos;s Up Teams</span>
+      </Link>
       <header className={styles.topbar}>
-        <Link to="/chats" className={styles.brand} aria-label="What's Up Teams home">
-          <span className={styles.brandMark} aria-hidden="true">
-            <img src={mascotImage} alt="" />
-          </span>
-          <span className={styles.brandText}>What&apos;s Up Teams</span>
-        </Link>
+        <button type="button" className={styles.menuToggle} aria-controls="workspace-menu"
+          aria-expanded={!menuCollapsed} aria-label={menuCollapsed ? 'Expand main menu' : 'Collapse main menu'}
+          title={menuCollapsed ? 'Expand main menu' : 'Collapse main menu'}
+          onClick={() => setMenuCollapsed((collapsed) => !collapsed)}>
+          <NavIcon path="M3 5h18v14H3z M9 5v14 M5.5 9h1 M5.5 12h1 M5.5 15h1" />
+        </button>
         <div className={styles.tenant} title={user.organisation.name}>
-          <span className={styles.tenantMark} aria-hidden="true">
-            <svg viewBox="0 0 20 20" fill="none">
-              <path d="M10 2 17 5v4c0 4-2.8 7-7 9-4.2-2-7-5-7-9V5z" stroke="currentColor" strokeWidth="1.8" />
-              <path d="m7 10 2 2 4-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </span>
-          <span className={styles.tenantName}>{user.organisation.name}</span>
+          <NavIcon path={ADMINISTRATION[1].icon} />
+          <span>{user.organisation.name}</span>
         </div>
-        <div className={styles.topbarActions}>
-          {route.name !== 'chats' && (
-            <Link to="/chats" className={styles.backToChats}>Back to chats</Link>
-          )}
-          <div className={styles.account}>
-          <button
-            type="button"
-            className={styles.accountButton}
-            aria-expanded={accountMenuOpen}
-            aria-haspopup="menu"
-            onClick={() => setAccountMenuOpen((open) => !open)}
-          >
-            {user.avatar_url ? (
-              <img className={styles.avatarImage} src={user.avatar_url} alt="" />
-            ) : (
-              <span className={styles.avatar}>{initials || 'U'}</span>
-            )}
+        <details className={styles.account} ref={accountRef}>
+          <summary className={styles.accountButton} aria-label={`Account menu for ${user.display_name}`}>
+            {user.avatar_url ? <img className={styles.avatar} src={user.avatar_url} alt="" /> : <span className={styles.avatar}>{initials}</span>}
             <span className={styles.accountName}>{user.display_name}</span>
-            <svg className={styles.chevron} viewBox="0 0 16 16" aria-hidden="true">
-              <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" />
-            </svg>
-          </button>
-          {accountMenuOpen && (
-            <div className={styles.accountMenu} role="menu">
-              <p className={styles.accountMenuIdentity}>{user.display_name}<span>{roleLabel}</span></p>
-              <button
-                  type="button"
-                  role="menuitem"
-                  className={styles.accountMenuLink}
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    navigate('/chats?modal=settings');
-                  }}
-                >
-                  Settings
-                </button>
-                {isAdmin && (
-                  <Link to="/admin/users" role="menuitem" className={styles.accountMenuLink}>
-                    Admin console
-                  </Link>
-                )}
-              <Button
-                role="menuitem"
-                variant="ghost"
-                className={styles.menuSignOut}
-                onClick={() => void logout()}
-              >
-                Sign out
-              </Button>
-            </div>
-          )}
+          </summary>
+          <div className={styles.accountMenu}>
+            <Link to="/settings" onClick={() => { if (accountRef.current) accountRef.current.open = false; }}>Account settings</Link>
+            <button type="button" onClick={() => void logout()}>Sign out</button>
           </div>
-        </div>
+        </details>
       </header>
 
+      <aside id="workspace-menu" className={styles.sidebar}>
+        <nav className={styles.navigation} aria-label="Workspace navigation">
+          <p className={styles.navSectionLabel}>Workspace</p>
+          {renderNav(WORKSPACE)}
+          {isAdmin && (
+            <>
+              <p className={styles.navSectionLabel}>Administration</p>
+              {renderNav(ADMINISTRATION)}
+            </>
+          )}
+        </nav>
+        <div className={styles.sidebarFooter}>
+          <Link to="/settings" className={styles.navLink} aria-label="Account settings"
+            title={menuCollapsed ? 'Account settings' : undefined} aria-current={route.name === 'settings' ? 'page' : undefined}>
+            <NavIcon path={settingsIcon} /><span>Account settings</span>
+          </Link>
+          <button className={styles.navLink} type="button" aria-label="Sign out"
+            title={menuCollapsed ? 'Sign out' : undefined} onClick={() => void logout()}>
+            <NavIcon path="M11 4H4v16h7 M10 12h11 M17 8l4 4-4 4" /><span>Sign out</span>
+          </button>
+        </div>
+      </aside>
 
-      <div className={styles.workspace}>
-        <main
-          id="main"
-          ref={mainRef}
-          tabIndex={-1}
-          className={route.name === 'chats' ? `${styles.main} ${styles.chatMain}` : styles.main}
-        >
-          <section className={styles.pagePanel} aria-label={`${ROUTE_TITLES[route.name]} content`}>
-            {children}
-          </section>
-        </main>
-      </div>
+      <main id="main" ref={mainRef} tabIndex={-1} className={route.name === 'chats' ? `${styles.main} ${styles.chatMain}` : styles.main}>
+        {children}
+      </main>
     </div>
   );
 }
