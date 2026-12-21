@@ -130,6 +130,12 @@
   border-top: 1px solid var(--color-divider);
 }
 
+.requestActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .notice,
 .success {
   margin: 0;

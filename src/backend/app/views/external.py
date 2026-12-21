@@ -51,6 +51,8 @@ class ExternalThreadView(BaseModel):
     introduction: str | None = None
     last_message: str | None = None
     last_message_at: str | None = None
+    last_message_id: int | None = None
+    last_received_message_id: int | None = None
 
 
 class ExternalInbox(BaseModel):

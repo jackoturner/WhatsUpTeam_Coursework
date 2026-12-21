@@ -58,6 +58,11 @@ class AuditEventView(BaseModel):
     timestamp: str
     source_ip: str
     details: str
+    outcome: str
+    reason_code: str | None
+    request_id: str | None
+    target_type: str | None
+    target_id: int | None
 
 
 class AuditEventList(BaseModel):

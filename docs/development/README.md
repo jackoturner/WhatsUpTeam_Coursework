@@ -45,6 +45,60 @@ To build the static runtime images without development source mounts:
 docker compose -f compose.yaml up --build --detach --wait
 ```
 
+## Chat WebSocket
+
+After signing in, open DevTools, filter the Network panel to **WS**, and reload.
+The internal chat connection at `/api/ws/chat` should show a
+`101 Switching Protocols` response. Vite forwards it through the `/api`
+proxy. Vite's own hot-reload connection uses `/?token=…`.
+
+Internal sends use HTTP, and connected clients receive a `message.created`
+WebSocket event that refreshes the chat. If the socket disconnects, the
+frontend retries the connection and checks for messages over HTTP while the
+tab is visible. External chats check for messages over HTTP. Unread badges
+track new messages from the first inbox load of each signed-in page session.
+
+## Confidential preview companion on Windows
+
+With the .NET 8 SDK and Microsoft Edge WebView2 Runtime installed, register the
+viewer once for your Windows account. Run this from the repository root.
+
+```powershell
+dotnet run --project tools/confidential-preview -- --register
+```
+
+Open the web app and choose **Protected preview** on a confidential attachment.
+Allow the browser to open the Windows viewer when prompted. Sign in separately
+in the companion if prompted. The requested attachment opens in a dedicated
+window after sign-in. You can also start the companion directly with
+`dotnet run --project tools/confidential-preview`.
+
+For a different app address, register that address. Local HTTP and configured
+HTTPS origins are supported.
+
+```powershell
+dotnet run --project tools/confidential-preview -- --register http://localhost:3001
+```
+
+Check the dedicated window with Windows Snipping Tool and an attempt to copy
+preview text. Windows applies capture exclusion to the window and the viewer
+restricts ordinary copy, print, save and download controls. The handoff URL
+contains only the app origin and attachment identifiers. The companion uses
+its own private sign-in session.
+
+FastAPI still authorises preview requests by conversation membership.
+Mandatory capture controls for all clients require restricting backend
+preview access to managed devices or sessions at the deployment boundary.
+Use `--check-protection` to query the Windows flag or `--unregister` to remove
+the current user's viewer registration.
+
+## Upload limits
+
+The production Nginx proxy caps request bodies at 10 MiB, matching the
+FastAPI attachment limit. FastAPI also applies a 2 MiB limit to profile photos.
+The frontend checks both file sizes before sending and shows the same message
+for HTTP 413 responses from the proxy or API.
+
 ## Checks and tests
 
 Build the frontend and run its TypeScript checks:

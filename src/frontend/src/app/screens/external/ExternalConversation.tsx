@@ -4,6 +4,7 @@ import Button from '../../../components/Button';
 import Modal from '../../../components/Modal';
 import Notice from '../../../components/Notice';
 import { useAuth } from '../../../features/auth/AuthContext';
+import { useChatActivity, useMarkConversationRead } from '../../../features/chat/ChatActivity';
 import { useApi } from '../../../hooks/useApi';
 import { isApiError } from '../../../services/apiError';
 import { CHAT_MESSAGE_MAX_LENGTH } from '../../../types/api';
@@ -11,10 +12,15 @@ import type { ExternalMessage, ExternalThread } from '../../../types/api';
 import { formatDateTime } from '../../../utils/format';
 import styles from './ExternalMessages.module.css';
 
-export default function ExternalConversation({ thread, onChanged }: { thread: ExternalThread; onChanged(): void }) {
+export default function ExternalConversation({ thread, visible, onChanged }: {
+  thread: ExternalThread;
+  visible: boolean;
+  onChanged(): void;
+}) {
   const threadId = thread.id;
   const api = useApi();
   const { handleError } = useAuth();
+  const { markExternalRead } = useChatActivity();
   const [messages, setMessages] = useState<ExternalMessage[]>([]);
   const [more, setMore] = useState(false);
   const initialPageLoaded = useRef(false);
@@ -25,6 +31,7 @@ export default function ExternalConversation({ thread, onChanged }: { thread: Ex
   const [notice, setNotice] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
+  useMarkConversationRead(markExternalRead, threadId, messages.at(-1)?.id, visible);
 
   async function revoke() {
     setWorking(true);
@@ -60,7 +67,7 @@ export default function ExternalConversation({ thread, onChanged }: { thread: Ex
     void load();
     const timer = window.setInterval(() => { if (!document.hidden) void load(); }, 12000);
     return () => window.clearInterval(timer);
-  }, [load]);
+  }, [load, thread.last_message_id]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -102,7 +109,7 @@ export default function ExternalConversation({ thread, onChanged }: { thread: Ex
       {problem !== null && reporting === null && !confirmRevoke && <Notice tone="error">{problem}</Notice>}
       {notice !== null && <Notice tone="success">{notice}</Notice>}
       {more && messages[0] && <Button variant="ghost" onClick={() => void load(messages[0].id)}>Load earlier messages</Button>}
-      <ul className={styles.messages} aria-label="External conversation">
+      <ul className={styles.messages} aria-label="External conversation" aria-live="polite">
         {messages.map((message) => (
           <li key={message.id} className={message.is_mine ? styles.ownMessage : undefined}>
             <small>{message.is_mine ? 'You · ' : ''}{formatDateTime(message.created_at)}</small>

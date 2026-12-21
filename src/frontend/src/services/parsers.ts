@@ -10,11 +10,11 @@ import type {
   ExternalReport,
   ExternalThread,
   GroupMember,
+  GroupMembershipRequest,
   ManagedUser,
   MessageAttachment,
   MessageReport,
   Organisation,
-  OrganisationProfile,
   Page,
   ReportableMessage,
   Role,
@@ -26,6 +26,7 @@ import {
   isSafeRelativeUrl,
   readArray,
   readBoolean,
+  readNullableNumber,
   readNullableString,
   readNumber,
   readRecord,
@@ -52,6 +53,8 @@ export function parseExternalThread(value: unknown): ExternalThread {
     introduction: readNullableString(record, 'introduction'),
     last_message: readNullableString(record, 'last_message'),
     last_message_at: readNullableString(record, 'last_message_at'),
+    last_message_id: readNullableNumber(record, 'last_message_id'),
+    last_received_message_id: readNullableNumber(record, 'last_received_message_id'),
   };
 }
 
@@ -110,7 +113,12 @@ function sameOriginUrl(record: JsonRecord, key: string): string | null {
 
 export function parseOrganisation(value: unknown): Organisation {
   const record = asRecord(value);
-  return { id: readNumber(record, 'id'), name: readString(record, 'name') };
+  return {
+    id: readNumber(record, 'id'),
+    name: readString(record, 'name'),
+    require_confidential_attachments: record.require_confidential_attachments === undefined
+      ? false : readBoolean(record, 'require_confidential_attachments'),
+  };
 }
 
 export function parseUser(value: unknown): User {
@@ -127,6 +135,7 @@ export function parseUser(value: unknown): User {
     role,
     organisation: parseOrganisation(readRecord(record, 'organisation')),
     avatar_url: sameOriginUrl(record, 'avatar_url'),
+    mfa_setup_required: readBoolean(record, 'mfa_setup_required'),
   };
 }
 
@@ -162,6 +171,8 @@ export function parseConversation(value: unknown): ChatConversation {
     name: readString(record, 'name'),
     last_message: lastMessage,
     last_message_at: lastMessageAt,
+    last_message_id: readNullableNumber(record, 'last_message_id'),
+    last_received_message_id: readNullableNumber(record, 'last_received_message_id'),
     member_count: memberCount,
   };
 }
@@ -196,6 +207,18 @@ export function parseGroupMember(value: unknown): GroupMember {
   };
 }
 
+function parseGroupMembershipRequest(value: unknown): GroupMembershipRequest {
+  const record = asRecord(value);
+  return {
+    id: readNumber(record, 'id'),
+    user_id: readNumber(record, 'user_id'),
+    username: readString(record, 'username'),
+    display_name: readString(record, 'display_name'),
+    requested_by: readString(record, 'requested_by'),
+    can_review: readBoolean(record, 'can_review'),
+  };
+}
+
 export function parseGroup(value: unknown): ChatGroup {
   const record = asRecord(value);
   return {
@@ -203,6 +226,12 @@ export function parseGroup(value: unknown): ChatGroup {
     name: readString(record, 'name'),
     members: readArray(record, 'members').map(parseGroupMember),
     can_manage: readBoolean(record, 'can_manage'),
+    is_member: readBoolean(record, 'is_member'),
+    membership_requests: readArray(record, 'membership_requests').map(parseGroupMembershipRequest),
+    manager_ids: readArray(record, 'manager_ids').map((value) => {
+      if (typeof value !== 'number') throw new TypeError('Invalid manager ID.');
+      return value;
+    }),
   };
 }
 
@@ -297,6 +326,11 @@ export function parseAuditEvent(value: unknown): AuditEvent {
     timestamp: readString(record, 'timestamp'),
     source_ip: readString(record, 'source_ip'),
     details: readString(record, 'details'),
+    outcome: record.outcome === undefined ? 'success' : readString(record, 'outcome'),
+    reason_code: readNullableString(record, 'reason_code'),
+    request_id: readNullableString(record, 'request_id'),
+    target_type: readNullableString(record, 'target_type'),
+    target_id: readNullableNumber(record, 'target_id'),
   };
 }
 
@@ -313,12 +347,8 @@ export function parseManagedUser(value: unknown): ManagedUser {
     display_name: readString(record, 'display_name'),
     role,
     is_active: readBoolean(record, 'is_active'),
+    is_invited: readBoolean(record, 'is_invited'),
   };
-}
-
-export function parseOrganisationProfile(value: unknown): OrganisationProfile {
-  const record = asRecord(value);
-  return { id: readNumber(record, 'id'), name: readString(record, 'name') };
 }
 
 /** Parses `{ "<key>": [ ... ] }` list envelopes. */

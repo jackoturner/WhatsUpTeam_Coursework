@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import Button from '../../../components/Button';
 import Notice from '../../../components/Notice';
 import Modal from '../../../components/Modal';
-import { AttachmentPreviewDialog, ReshareAttachmentDialog } from '../../../components/AttachmentDialogs';
+import { AttachmentPreviewAction, AttachmentPreviewDialog, ReshareAttachmentDialog } from '../../../components/AttachmentDialogs';
 import PageHeader from '../../../components/PageHeader';
 import { useAuth } from '../../../features/auth/AuthContext';
 import { useApi } from '../../../hooks/useApi';
@@ -43,7 +43,8 @@ function fileKind(filename: string): string {
 
 export default function FilesScreen() {
   const api = useApi();
-  const { handleError } = useAuth();
+  const { handleError, state } = useAuth();
+  const requireConfidential = state.status === 'authenticated' && state.user.organisation.require_confidential_attachments;
   const [files, setFiles] = useState<Load<LibraryFile>>({ status: 'loading' });
   const [conversations, setConversations] = useState<Load<ChatConversation>>({ status: 'loading' });
   const [query, setQuery] = useState('');
@@ -52,6 +53,7 @@ export default function FilesScreen() {
   const [dateFilter, setDateFilter] = useState<DateFilter>('all');
   const [dialogOpen, setDialogOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewingAttachment, setPreviewingAttachment] = useState<MessageAttachment | null>(null);
@@ -112,6 +114,7 @@ export default function FilesScreen() {
 
   async function uploadFile(conversationId: number, file: File, confidential: boolean): Promise<boolean> {
     setUploading(true);
+    setUploadError(null);
     setProblem(null);
     setNotice(null);
     try {
@@ -137,7 +140,7 @@ export default function FilesScreen() {
       setNotice('Attachment sent in the conversation and added to the file library.');
       return true;
     } catch (error) {
-      setProblem(handleError(error));
+      setUploadError(handleError(error));
       return false;
     } finally {
       setUploading(false);
@@ -198,7 +201,7 @@ export default function FilesScreen() {
           description="Manage files shared in conversations you are authorised to access."
           icon={<><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z" /><path d="M13 3v7h7M8 14h8M8 17h8" /></>}
         />
-        <Button onClick={() => setDialogOpen(true)}>Upload file</Button>
+        <Button onClick={() => { setUploadError(null); setDialogOpen(true); }}>Upload file</Button>
       </div>
       {problem !== null && <p className={styles.error} role="alert">{problem}</p>}
       {notice !== null && <p className={styles.success} role="status">{notice}</p>}
@@ -287,7 +290,7 @@ export default function FilesScreen() {
                     <td className={styles.nowrap}>{formatDateTime(file.created_at)}</td>
                     <td>
                       <div className={styles.rowActions}>
-                        <Button variant="ghost" onClick={() => setPreviewingAttachment(file)}>Preview</Button>
+                        <AttachmentPreviewAction attachment={file} onPreview={setPreviewingAttachment} />
                         {file.can_download && file.download_url !== null && (
                           <a className={styles.download} href={file.download_url}>Download</a>
                         )}
@@ -320,11 +323,13 @@ export default function FilesScreen() {
 
       <UploadAttachmentDialog
         open={dialogOpen}
+        requireConfidential={requireConfidential}
         uploading={uploading}
         conversations={conversations.status === 'ready' ? conversations.items : []}
         onClose={() => setDialogOpen(false)}
         onUpload={uploadFile}
-        uploadError={problem}
+        onFileChange={() => setUploadError(null)}
+        uploadError={uploadError}
       />
       <AttachmentPreviewDialog
         attachment={previewingAttachment}

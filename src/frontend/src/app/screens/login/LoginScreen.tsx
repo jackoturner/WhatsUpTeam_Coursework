@@ -4,15 +4,18 @@ import Link from '../../../components/Link';
 import AuthLayout from './AuthLayout';
 import Button from '../../../components/Button';
 import Notice from '../../../components/Notice';
+import TextField from '../../../components/TextField';
 import { useAuth } from '../../../features/auth/AuthContext';
 import { navigate } from '../../../hooks/useRoute';
 import { errorMessage } from '../../../services/apiError';
 import styles from './LoginScreen.module.css';
 
 export default function LoginScreen({ search }: { search: URLSearchParams }) {
-  const { login } = useAuth();
+  const { login, verifyLogin } = useAuth();
+  const [challenge, setChallenge] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -22,7 +25,13 @@ export default function LoginScreen({ search }: { search: URLSearchParams }) {
     setSubmitting(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      if (challenge) {
+        await verifyLogin(verificationCode.trim());
+      } else if (await login(email.trim(), password) === 'challenge') {
+        setChallenge(true);
+        setPassword('');
+        return;
+      }
       navigate('/chats', { replace: true });
     } catch (loginError) {
       setError(errorMessage(loginError));
@@ -32,10 +41,32 @@ export default function LoginScreen({ search }: { search: URLSearchParams }) {
     }
   }
 
+  if (challenge) {
+    return (
+      <AuthLayout>
+        <h1 id="auth-title">Verify your sign-in</h1>
+        <p className={styles.formSubtitle}>Enter the six-digit code from your authenticator app.</p>
+        {error !== null && <Notice tone="error">{error}</Notice>}
+        <form onSubmit={(event) => void submit(event)} aria-label="Verify sign-in">
+          <TextField label="Authenticator code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+            value={verificationCode} onChange={(event) => setVerificationCode(event.target.value)} required autoFocus />
+          <Button className={styles.submit} type="submit" disabled={submitting || verificationCode.trim().length < 6}>
+            {submitting ? 'Verifying…' : 'Verify and sign in'}
+          </Button>
+          <Button variant="ghost" disabled={submitting} onClick={() => {
+            setChallenge(false);
+            setError(null);
+            setVerificationCode('');
+          }}>Back to sign in</Button>
+        </form>
+        <p className={styles.authSwitch}><Link to="/account/recovery">Recover account</Link></p>
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout>
-    <h1 id="auth-title">Sign in to What&apos;s Up Teams</h1>
-    <p className={styles.formSubtitle}>Access your organisation&apos;s secure messaging platform.</p>
+    <h1 id="auth-title">Sign in</h1>
     {search.get('expired') === '1' && (
       <Notice tone="warning">Your session has ended. Please sign in again.</Notice>
     )}
@@ -97,6 +128,7 @@ export default function LoginScreen({ search }: { search: URLSearchParams }) {
       </Button>
     </form>
       <p className={styles.authSwitch}>New workspace? <Link to="/register">Register an organisation</Link></p>
+      <p className={styles.authSwitch}><Link to="/account/recovery">Recover account</Link></p>
     </AuthLayout>
   );
 }

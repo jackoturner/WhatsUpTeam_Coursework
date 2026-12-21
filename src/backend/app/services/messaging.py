@@ -3,9 +3,10 @@
 import time
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, aliased
 
+from app.models.auth_session import AuthSession
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Message
 from app.models.stored_file import StoredFile
@@ -60,21 +61,25 @@ def _conversation_views(
         )
 
     latest_ids = (
-        select(func.max(Message.id).label("message_id"))
+        select(
+            func.max(Message.id).label("message_id"),
+            func.max(case((Message.sender_id != user.id, Message.id))).label("received_id"),
+        )
         .where(Message.conversation_id.in_(conversation_ids))
         .group_by(Message.conversation_id)
         .subquery()
     )
     latest_messages = {
-        message.conversation_id: message
-        for message in db.scalars(
-            select(Message).join(latest_ids, latest_ids.c.message_id == Message.id)
+        message.conversation_id: (message, received_id)
+        for message, received_id in db.execute(
+            select(Message, latest_ids.c.received_id)
+            .join(latest_ids, latest_ids.c.message_id == Message.id)
         ).all()
     }
 
     views = []
     for conversation in conversations:
-        latest = latest_messages.get(conversation.id)
+        latest, received_id = latest_messages.get(conversation.id, (None, None))
         if conversation.kind == "group":
             name = conversation.name or "Group"
         else:
@@ -86,18 +91,13 @@ def _conversation_views(
                 name=name,
                 last_message=latest.body if latest is not None else None,
                 last_message_at=iso_utc(latest.created_at) if latest is not None else None,
+                last_message_id=latest.id if latest is not None else None,
+                last_received_message_id=received_id,
                 member_count=member_counts.get(conversation.id, 0),
             )
         )
     # Most recent activity first; conversations without messages go last.
-    latest_id_by_conversation = {
-        conversation_id: message.id
-        for conversation_id, message in latest_messages.items()
-    }
-    views.sort(
-        key=lambda view: (latest_id_by_conversation.get(view.id, 0), view.id),
-        reverse=True,
-    )
+    views.sort(key=lambda view: (view.last_message_id or 0, view.id), reverse=True)
     return views
 
 
@@ -182,15 +182,25 @@ def start_direct_conversation(db: Session, user: User, contact_id: int) -> Conve
     return _conversation_views(db, user, [conversation])[0]
 
 
-def conversation_member_ids(db: Session, conversation_id: int) -> list[int]:
-    """Member user ids, used to fan out real-time events to connected members."""
-    return list(
-        db.scalars(
-            select(ConversationMember.user_id).where(
-                ConversationMember.conversation_id == conversation_id
+def conversation_session_ids(db: Session, conversation_id: int) -> list[str]:
+    """Read live sessions for current members after the event has been committed."""
+    # Building the message response can start a new repeatable-read snapshot.
+    db.rollback()
+    with db.begin():
+        query = (
+            select(AuthSession.token_hash)
+            .join(User, User.id == AuthSession.user_id)
+            .join(ConversationMember, ConversationMember.user_id == User.id)
+            .join(Conversation, Conversation.id == ConversationMember.conversation_id)
+            .where(
+                ConversationMember.conversation_id == conversation_id,
+                User.organisation_id == Conversation.organisation_id,
+                User.is_active.is_(True),
+                AuthSession.expires_at > int(time.time()),
+                AuthSession.mfa_verified.is_(True),
             )
-        ).all()
-    )
+        )
+        return list(db.scalars(query))
 
 
 def list_messages(

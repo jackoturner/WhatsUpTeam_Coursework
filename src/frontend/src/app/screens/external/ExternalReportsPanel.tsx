@@ -8,13 +8,11 @@ import { useApi } from '../../../hooks/useApi';
 import type { ExternalReport } from '../../../types/api';
 import styles from './ExternalMessages.module.css';
 
-type BlockTarget = { report: ExternalReport; scope: 'user' | 'domain' };
-
 export default function ExternalReportsPanel() {
   const api = useApi();
   const { handleError } = useAuth();
   const [reports, setReports] = useState<ExternalReport[] | null>(null);
-  const [selected, setSelected] = useState<BlockTarget | null>(null);
+  const [selected, setSelected] = useState<ExternalReport | null>(null);
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -33,14 +31,13 @@ export default function ExternalReportsPanel() {
 
   useEffect(() => { void load(); }, [load]);
 
-  async function block({ report, scope }: BlockTarget) {
+  async function block(report: ExternalReport) {
     setBusy(true);
     setProblem(null);
     try {
-      if (scope === 'domain') await api.external.blockDomain(report.id);
-      else await api.external.blockUser(report.id);
+      await api.external.blockUser(report.id);
       setSelected(null);
-      setNotice(`${scope === 'domain' ? report.domain : report.sender} blocked for this organisation.`);
+      setNotice(`${report.sender} blocked for this organisation.`);
       await load();
     } catch (error) {
       setProblem(handleError(error));
@@ -66,24 +63,19 @@ export default function ExternalReportsPanel() {
           {report.blocked ? <p>Domain blocked</p> : (
             <div className={styles.actions}>
               {report.user_blocked ? <span>User blocked</span> : (
-                <Button variant="danger" onClick={() => { setProblem(null); setSelected({ report, scope: 'user' }); }}>Block user</Button>
-              )}
-              {report.domain !== null && (
-                <Button variant="danger" onClick={() => { setProblem(null); setSelected({ report, scope: 'domain' }); }}>Block domain</Button>
+                <Button variant="danger" onClick={() => { setProblem(null); setSelected(report); }}>Block user</Button>
               )}
             </div>
           )}
         </Card>
       ))}
       {more && reports && <Button variant="ghost" onClick={() => void load(reports.at(-1)?.id)}>Load earlier reports</Button>}
-      <Modal open={selected !== null} title={selected?.scope === 'user' ? 'Block external user' : 'Block external domain'} onClose={() => {
+      <Modal open={selected !== null} title="Block external user" onClose={() => {
         if (!busy) { setSelected(null); setProblem(null); }
       }}>
         {selected !== null && (
           <>
-            {selected.scope === 'user'
-              ? <p>Block <strong>{selected.report.sender}</strong> from sending or receiving new requests and messages with your organisation? Existing conversations remain available for review.</p>
-              : <p>Block <strong>{selected.report.domain}</strong> for your organisation? This stops new requests and messages with that workspace. Existing conversations remain available for review.</p>}
+            <p>Block <strong>{selected.sender}</strong> from sending or receiving new requests and messages with your organisation?</p>
             {problem !== null && <Notice tone="error">{problem}</Notice>}
             <Button variant="danger" disabled={busy} onClick={() => void block(selected)}>
               {busy ? 'Blocking…' : 'Confirm block'}

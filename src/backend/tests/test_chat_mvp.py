@@ -23,7 +23,10 @@ from app.services.auth import (
     SESSION_COOKIE,
     hash_password,
     login_rate_limiter,
+    token_hash,
 )
+from app.models.auth_session import AuthSession
+from app.models.audit_event import AuditEvent
 
 # Generated per run so no credential is hard-coded in the test suite.
 PASSWORD = uuid.uuid4().hex
@@ -75,7 +78,8 @@ def world(database) -> World:
     colleague = _user("colleague", "employee", org.id)
     outsider = _user("outsider", "employee", org.id)
     admin = _user("admin1", "org_admin", org.id)
-    database.add_all([employee, colleague, outsider, admin])
+    reviewer = _user("reviewer1", "security_reviewer", org.id)
+    database.add_all([employee, colleague, outsider, admin, reviewer])
     database.flush()
     conversation = Conversation(
         organisation_id=org.id, kind="group", name="Team", created_at=0
@@ -126,23 +130,15 @@ def csrf(client: TestClient) -> dict[str, str]:
 
 
 @pytest.fixture
-def sign_in(database):
+def sign_in(database, signed_in_client):
     def override_db():
         yield database
 
     app.dependency_overrides[get_db] = override_db
 
     def _sign_in(username: str) -> TestClient:
-        login_rate_limiter.reset()
-        client = TestClient(app, base_url="https://testserver")
-        client.get("/api/auth/csrf")
-        response = client.post(
-            "/api/auth/login",
-            json={"email": f"{username}@sample.test", "password": PASSWORD},
-            headers=csrf(client),
-        )
-        assert response.status_code == 200, response.text
-        return client
+        user = database.scalar(select(User).where(User.username == username))
+        return signed_in_client(app, database, user)
 
     yield _sign_in
     app.dependency_overrides.clear()
@@ -157,6 +153,8 @@ def test_conversation_list_includes_last_message_and_member_count(sign_in, world
     assert conversations[0]["id"] == world.conversation_id
     assert conversations[0]["last_message"] == "First message"
     assert conversations[0]["last_message_at"] is not None
+    assert conversations[0]["last_message_id"] == world.message_id
+    assert conversations[0]["last_received_message_id"] == world.message_id
     assert conversations[0]["member_count"] == 3
 
 
@@ -198,6 +196,12 @@ def test_send_list_and_page_message_history(sign_in, world):
     assert sent.status_code == 201, sent.text
     assert sent.json()["is_mine"] is True
     assert sent.json()["attachments"] == []
+    own_summary = employee.get("/api/conversations").json()["conversations"][0]
+    assert own_summary["last_message_id"] == sent.json()["id"]
+    assert own_summary["last_received_message_id"] == world.message_id
+    recipient = sign_in("colleague")
+    recipient_summary = recipient.get("/api/conversations").json()["conversations"][0]
+    assert recipient_summary["last_received_message_id"] == sent.json()["id"]
 
     history = employee.get(f"/api/conversations/{world.conversation_id}/messages")
     assert history.status_code == 200
@@ -238,8 +242,8 @@ def test_reporting_endpoints_still_work_after_extraction(sign_in, world):
     )
     assert reported.status_code == 204, reported.text
 
-    admin = sign_in("admin1")
-    reports = admin.get("/api/admin/reports")
+    reviewer = sign_in("reviewer1")
+    reports = reviewer.get("/api/admin/reports")
     assert reports.status_code == 200, reports.text
     assert reports.json()["total"] == 1
 
@@ -249,6 +253,21 @@ def test_unauthenticated_websocket_is_rejected(sign_in, world):
     anonymous = TestClient(app, base_url="https://testserver")
     with pytest.raises(WebSocketDisconnect):
         with anonymous.websocket_connect("/api/ws/chat"):
+            pass
+
+
+def test_employee_password_step_cannot_open_chat_websocket(sign_in, world):
+    sign_in("colleague")  # Install the isolated database override.
+    client = TestClient(app, base_url="https://testserver")
+    client.get("/api/auth/csrf")
+    login_rate_limiter.reset()
+    result = client.post("/api/auth/login", json={
+        "email": "employee1@sample.test", "password": PASSWORD,
+    }, headers=csrf(client))
+    assert result.status_code == 200
+    assert result.json()["mfa_setup_required"] is True
+    with pytest.raises(WebSocketDisconnect):
+        with ws_connect(client):
             pass
 
 
@@ -305,3 +324,65 @@ def test_websocket_rejects_non_member_conversation(sign_in, world, database):
     assert event["type"] == "error"
     bodies = database.scalars(select(Message.body)).all()
     assert "Not a member" not in bodies
+    denial = database.scalar(select(AuditEvent).where(AuditEvent.event_type == "websocket_message_denied"))
+    assert denial is not None
+    assert denial.actor_user_id == world.outsider_id
+    assert denial.organisation_id == database.get(User, world.outsider_id).organisation_id
+    assert denial.target_id == world.conversation_id
+    assert denial.outcome == "denied"
+    assert denial.request_id
+    assert "Not a member" not in denial.details
+
+
+def test_removed_group_member_stops_receiving_messages_on_open_socket(sign_in, world):
+    admin = sign_in("admin1")
+    employee = sign_in("employee1")
+    removed_member = sign_in("colleague")
+    group_id = world.conversation_id
+    with ws_connect(removed_member) as socket:
+        removed = admin.delete(
+            f"/api/groups/{group_id}/members/{world.colleague_id}",
+            headers=csrf(admin),
+        )
+        assert removed.status_code == 200, removed.text
+        sent = employee.post(
+            f"/api/conversations/{group_id}/messages",
+            json={"body": "After removal"},
+            headers=csrf(employee),
+        )
+        assert sent.status_code == 201, sent.text
+
+        socket.send_json({
+            "type": "send_message",
+            "conversation_id": group_id,
+            "body": "Membership check",
+        })
+        assert socket.receive_json() == {"type": "error", "detail": "Conversation not found."}
+
+
+@pytest.mark.parametrize("revocation", ["logout", "password_change", "expiry"])
+def test_invalid_session_stops_live_delivery(sign_in, world, database, revocation):
+    employee = sign_in("employee1")
+    stale = sign_in("colleague")
+    with ws_connect(stale) as socket:
+        if revocation == "logout":
+            assert stale.post("/api/auth/logout", headers=csrf(stale)).status_code == 204
+        elif revocation == "password_change":
+            assert stale.post("/api/auth/password", headers=csrf(stale), json={
+                "current_password": PASSWORD, "new_password": "a different password for the test",
+            }).status_code == 204
+        else:
+            session = database.scalar(select(AuthSession).where(
+                AuthSession.token_hash == token_hash(stale.cookies[SESSION_COOKIE]),
+            ))
+            session.expires_at = 0
+            database.commit()
+        sent = employee.post(f"/api/conversations/{world.conversation_id}/messages",
+                             json={"body": "After session invalidation"}, headers=csrf(employee))
+        assert sent.status_code == 201
+        socket.send_json({
+            "type": "send_message", "conversation_id": world.conversation_id, "body": "Membership check",
+        })
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 1008

@@ -11,6 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.views.files import StoredFileView
+from app.roles import RoleValue
 
 MESSAGE_MAX_LENGTH = 500
 
@@ -33,6 +34,8 @@ class ConversationView(BaseModel):
     # Sidebar summary fields; null until the conversation has a message.
     last_message: str | None = None
     last_message_at: str | None = None
+    last_message_id: int | None = None
+    last_received_message_id: int | None = None
     member_count: int | None = None
 
 
@@ -45,7 +48,7 @@ class ContactView(BaseModel):
     username: str
     email: str | None
     display_name: str
-    role: Literal["employee", "group_manager", "org_admin"]
+    role: RoleValue
     avatar_url: str | None
 
 
@@ -98,7 +101,24 @@ class GroupMemberView(BaseModel):
     user_id: int
     username: str
     display_name: str
-    role: Literal["employee", "group_manager", "org_admin"]
+    role: RoleValue
+
+
+class GroupMembershipRequestView(BaseModel):
+    id: int
+    user_id: int
+    username: str
+    display_name: str
+    requested_by: str
+    can_review: bool
+
+
+class GroupMembershipReviewRequest(BaseModel):
+    decision: Literal["approve", "decline"]
+
+
+class GroupManagerRequest(BaseModel):
+    assigned: bool
 
 
 class GroupView(BaseModel):
@@ -106,6 +126,9 @@ class GroupView(BaseModel):
     name: str
     members: list[GroupMemberView]
     can_manage: bool
+    is_member: bool
+    membership_requests: list[GroupMembershipRequestView]
+    manager_ids: list[int]
 
 
 class GroupList(BaseModel):

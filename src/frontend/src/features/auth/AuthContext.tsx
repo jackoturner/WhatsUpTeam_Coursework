@@ -14,7 +14,8 @@ export type AuthState =
 
 interface AuthContextValue {
   state: AuthState;
-  login(email: string, password: string): Promise<void>;
+  login(email: string, password: string): Promise<'signed-in' | 'challenge'>;
+  verifyLogin(code: string): Promise<void>;
   logout(): Promise<void>;
   updateUser(user: User): void;
   /** Turns an API error into a message; an expired session sends the user to sign in. */
@@ -45,10 +46,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string) => {
       const user = await api.auth.login(email, password);
+      if ('mfa_required' in user) return 'challenge';
       setState({ status: 'authenticated', user });
+      return 'signed-in';
     },
     [api],
   );
+
+  const verifyLogin = useCallback(async (code: string) => {
+    setState({ status: 'authenticated', user: await api.auth.verifyLogin(code) });
+  }, [api]);
 
   const updateUser = useCallback((user: User) => {
     setState({ status: 'authenticated', user });
@@ -73,8 +80,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ state, login, logout, updateUser, handleError }),
-    [state, login, logout, updateUser, handleError],
+    () => ({ state, login, verifyLogin, logout, updateUser, handleError }),
+    [state, login, verifyLogin, logout, updateUser, handleError],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

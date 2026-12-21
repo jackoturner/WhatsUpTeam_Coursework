@@ -1,6 +1,7 @@
 // Minimal history-based router: no new dependency, nginx already serves index.html
 // for every unknown path (try_files ... /index.html).
 import { useSyncExternalStore } from 'react';
+import type { Role } from '../types/api';
 
 export type WorkspaceRouteName =
   | 'chats'
@@ -18,7 +19,8 @@ export type WorkspaceRouteName =
 export type Route =
   | { name: 'chats'; conversationId?: string }
   | { name: Exclude<WorkspaceRouteName, 'chats'> }
-  | { name: 'login' | 'register' | 'not_found' | 'forbidden' };
+  | { name: 'login' | 'register' | 'verify_organisation' | 'activate_organisation' | 'account_setup'
+      | 'account_recovery' | 'mfa_setup' | 'not_found' | 'forbidden' };
 
 const STATIC_ROUTES: Record<string, Route> = {
   '/': { name: 'chats' },
@@ -27,6 +29,11 @@ const STATIC_ROUTES: Record<string, Route> = {
   '/chat': { name: 'chats' },
   '/login': { name: 'login' },
   '/register': { name: 'register' },
+  '/register/verify': { name: 'verify_organisation' },
+  '/register/setup': { name: 'activate_organisation' },
+  '/account/setup': { name: 'account_setup' },
+  '/account/recovery': { name: 'account_recovery' },
+  '/account/authenticator': { name: 'mfa_setup' },
   '/files': { name: 'files' },
   '/contacts': { name: 'contacts' },
   '/groups': { name: 'groups' },
@@ -41,6 +48,12 @@ const STATIC_ROUTES: Record<string, Route> = {
   '/403': { name: 'forbidden' },
   '/404': { name: 'not_found' },
 };
+
+export function canOpenAdminRoute(role: Role, route: Route['name']): boolean {
+  if (route === 'admin_users') return role === 'user_admin' || role === 'org_admin';
+  if (route === 'audit') return role === 'security_reviewer' || role === 'org_admin';
+  return role === 'org_admin';
+}
 
 export function parsePath(pathname: string): Route {
   const staticRoute = STATIC_ROUTES[pathname];

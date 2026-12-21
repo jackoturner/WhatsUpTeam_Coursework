@@ -1,7 +1,7 @@
 import time
 
 from fastapi import HTTPException
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.identity import normalise_email, workspace_domains as domains
@@ -11,8 +11,9 @@ from app.models.external import (
 )
 from app.models.organisation import Organisation
 from app.models.user import User
-from app.services.access import require_org_admin
-from app.services.audit import record_event
+from app.services.access import require_org_admin, require_security_reviewer
+from app.services.audit import record_event, record_report_access
+from app.services.retention import report_cutoff
 from app.views.external import ExternalMessageView, ExternalPolicyRequest, ExternalPolicyView, ExternalReportView, ExternalThreadView
 from app.views.messaging import iso_utc
 
@@ -62,9 +63,8 @@ def _require_contact_allowed(db: Session, user: User, peer: User, domain_map: di
         if db.get(ExternalUserBlock, (local.organisation_id, remote.id), with_for_update=True) is not None:
             raise HTTPException(status_code=403, detail="External contact is blocked.")
         policy = db.get(ExternalPolicy, local.organisation_id, with_for_update=True)
-        if policy is not None and (
-            policy.mode == "disabled"
-            or (policy.mode == "trusted" and remote.organisation_id not in policy.trusted_organisation_ids)
+        if policy is None or policy.mode == "disabled" or (
+            policy.mode == "trusted" and remote.organisation_id not in policy.trusted_organisation_ids
         ):
             raise HTTPException(status_code=403, detail="External access policy does not allow this contact.")
 
@@ -72,6 +72,7 @@ def _require_contact_allowed(db: Session, user: User, peer: User, domain_map: di
 def _thread_view(
     thread: ExternalThread, user: User, peer: User, domain_map: dict[int, str],
     closure: ExternalClosure | None = None, latest: ExternalMessage | None = None,
+    received_id: int | None = None,
 ) -> ExternalThreadView:
     address = _workspace_address(peer, domain_map)
     incoming = thread.requester_id != user.id
@@ -84,6 +85,8 @@ def _thread_view(
         introduction=thread.introduction,
         last_message=latest.body if latest else None,
         last_message_at=iso_utc(latest.created_at) if latest else None,
+        last_message_id=latest.id if latest else None,
+        last_received_message_id=received_id,
     )
 
 
@@ -101,16 +104,29 @@ def inbox(db: Session, user: User) -> tuple[str | None, list[ExternalThreadView]
     closures = {row.thread_id: row for row in db.scalars(
         select(ExternalClosure).where(ExternalClosure.thread_id.in_(thread_ids))
     )}
-    latest_ids = select(func.max(ExternalMessage.id)).where(
-        ExternalMessage.thread_id.in_(thread_ids), ExternalMessage.thread_id.not_in(closures)
-    ).group_by(ExternalMessage.thread_id)
-    latest = {row.thread_id: row for row in db.scalars(select(ExternalMessage).where(ExternalMessage.id.in_(latest_ids)))}
+    latest_ids = (
+        select(
+            func.max(ExternalMessage.id).label("message_id"),
+            func.max(case((ExternalMessage.sender_id != user.id, ExternalMessage.id))).label("received_id"),
+        )
+        .where(ExternalMessage.thread_id.in_(thread_ids), ExternalMessage.thread_id.not_in(closures))
+        .group_by(ExternalMessage.thread_id)
+        .subquery()
+    )
+    latest = {
+        message.thread_id: (message, received_id)
+        for message, received_id in db.execute(
+            select(ExternalMessage, latest_ids.c.received_id)
+            .join(latest_ids, latest_ids.c.message_id == ExternalMessage.id)
+        )
+    }
     views = []
     for thread in threads:
         peer_id = thread.second_user_id if thread.first_user_id == user.id else thread.first_user_id
         peer = by_id.get(peer_id)
         if peer is not None and peer.organisation_id != user.organisation_id:
-            views.append(_thread_view(thread, user, peer, domain_map, closures.get(thread.id), latest.get(thread.id)))
+            message, received_id = latest.get(thread.id, (None, None))
+            views.append(_thread_view(thread, user, peer, domain_map, closures.get(thread.id), message, received_id))
     return (domain_map.get(user.organisation_id) if _workspace_address(user, domain_map) else None), views
 
 
@@ -118,6 +134,7 @@ def _audit_connection(db: Session, user: User, thread_id: int, action: str, sour
     record_event(
         db, event_type=f"external_contact_{action}", organisation_id=user.organisation_id,
         actor_user_id=user.id, source_ip=source_ip, details=f"External connection {thread_id}: {action}.",
+        target_type="external_thread", target_id=thread_id,
     )
 
 
@@ -277,12 +294,15 @@ def _report_evidence(organisation_id: int):
         .join(ExternalThread, ExternalThread.id == func.coalesce(ExternalMessage.thread_id, ExternalReport.request_thread_id))
         .join(User, User.id == func.coalesce(ExternalMessage.sender_id, ExternalThread.requester_id))
         .join(reporter, reporter.id == ExternalReport.reporter_id)
-        .where(ExternalReport.organisation_id == organisation_id, User.organisation_id != organisation_id)
+        .where(
+            ExternalReport.organisation_id == organisation_id, User.organisation_id != organisation_id,
+            ExternalReport.created_at >= report_cutoff(),
+        )
     )
 
 
-def reports(db: Session, user: User, before_id: int | None) -> list[ExternalReportView]:
-    require_org_admin(user)
+def reports(db: Session, user: User, before_id: int | None, source_ip: str) -> list[ExternalReportView]:
+    require_security_reviewer(user)
     query = _report_evidence(user.organisation_id)
     if before_id is not None:
         query = query.where(ExternalReport.id < before_id)
@@ -292,7 +312,7 @@ def reports(db: Session, user: User, before_id: int | None) -> list[ExternalRepo
     blocked_users = set(db.scalars(select(ExternalUserBlock.blocked_user_id)
                                    .where(ExternalUserBlock.organisation_id == user.organisation_id)))
     domain_map = domains()
-    return [
+    response = [
         ExternalReportView(
             id=report.id, kind="request" if report.request_thread_id is not None else "message",
             domain=domain_map.get(sender.organisation_id), sender=_workspace_address(sender, domain_map) or sender.display_name,
@@ -301,10 +321,20 @@ def reports(db: Session, user: User, before_id: int | None) -> list[ExternalRepo
         )
         for report, sender, body, reporter_username in rows
     ]
+    if response:
+        record_report_access(
+            db, organisation_id=user.organisation_id, actor_user_id=user.id, source_ip=source_ip,
+            report_ids=[report.id for report in response], external=True,
+        )
+        db.commit()
+    return response
 
 
 def block_reported_contact(db: Session, user: User, report_id: int, source_ip: str, *, whole_domain: bool) -> None:
-    require_org_admin(user)
+    if whole_domain:
+        require_org_admin(user)
+    else:
+        require_security_reviewer(user)
     evidence = db.execute(_report_evidence(user.organisation_id).where(ExternalReport.id == report_id)).one_or_none()
     if evidence is None:
         raise _missing()
@@ -322,8 +352,12 @@ def block_reported_contact(db: Session, user: User, report_id: int, source_ip: s
         db.add(ExternalUserBlock(organisation_id=user.organisation_id, blocked_user_id=sender.id))
         event_type = "external_user_blocked"
         target = f"user {sender.id}"
-    record_event(db, event_type=event_type, organisation_id=user.organisation_id,
-                 actor_user_id=user.id, source_ip=source_ip, details=f"Blocked {target} after external report {report_id}.")
+    record_event(
+        db, event_type=event_type, organisation_id=user.organisation_id,
+        actor_user_id=user.id, source_ip=source_ip, details=f"Blocked {target} after external report {report_id}.",
+        target_type="organisation" if whole_domain else "user",
+        target_id=sender.organisation_id if whole_domain else sender.id,
+    )
     db.commit()
 
 
@@ -332,7 +366,7 @@ def get_policy(db: Session, user: User) -> ExternalPolicyView:
     domain_map = domains()
     saved = db.get(ExternalPolicy, user.organisation_id)
     return ExternalPolicyView(
-        mode=saved.mode if saved else "registered",
+        mode=saved.mode if saved else "disabled",
         trusted_domains=sorted(domain_map[item] for item in saved.trusted_organisation_ids if item in domain_map) if saved else [],
         registered_domains=sorted(domain for org_id, domain in domain_map.items() if org_id != user.organisation_id),
     )
@@ -346,6 +380,8 @@ def set_policy(db: Session, user: User, payload: ExternalPolicyRequest, source_i
     trusted = sorted({by_domain[domain] for domain in payload.trusted_domains})
     _lock_organisations(db, user.organisation_id)
     saved = db.get(ExternalPolicy, user.organisation_id, with_for_update=True)
+    previous_mode = saved.mode if saved else "disabled"
+    previous_count = len(saved.trusted_organisation_ids) if saved else 0
     if saved is None:
         saved = ExternalPolicy(organisation_id=user.organisation_id, mode=payload.mode, trusted_organisation_ids=trusted)
         db.add(saved)
@@ -356,7 +392,11 @@ def set_policy(db: Session, user: User, payload: ExternalPolicyRequest, source_i
         saved.trusted_organisation_ids = trusted
     record_event(
         db, event_type="external_policy_updated", organisation_id=user.organisation_id, actor_user_id=user.id,
-        source_ip=source_ip, details=f"External policy set to {payload.mode}; {len(trusted)} trusted organisations.",
+        source_ip=source_ip, details=(
+            f"External policy mode {previous_mode} to {payload.mode}; "
+            f"trusted organisation count {previous_count} to {len(trusted)}."
+        ),
+        target_type="organisation", target_id=user.organisation_id,
     )
     db.commit()
     return get_policy(db, user)

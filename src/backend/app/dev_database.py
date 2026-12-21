@@ -3,18 +3,22 @@
 from sqlalchemy import Engine, inspect, text
 
 from app.database import get_engine
+from app.models.account_security import AccountLink, AccountMfa
 from app.models.auth_session import AuthSession
 from app.models.audit_event import AuditEvent
 from app.models.base import Base
-from app.models.conversation import Conversation, ConversationMember
+from app.models.conversation import Conversation, ConversationMember, GroupManagerAssignment, GroupMembershipRequest
 from app.models.external import ExternalBlock, ExternalClosure, ExternalMessage, ExternalPolicy, ExternalReport, ExternalThread, ExternalUserBlock
 from app.models.message import Message
 from app.models.message_report import MessageReport
 from app.models.organisation import Organisation
+from app.models.organisation_application import OrganisationApplication
 from app.models.stored_file import StoredFile
 from app.models.user import User
 
 _REGISTERED_MODELS = (
+    AccountLink,
+    AccountMfa,
     AuthSession,
     AuditEvent,
     Conversation,
@@ -26,9 +30,12 @@ _REGISTERED_MODELS = (
     ExternalReport,
     ExternalThread,
     ExternalUserBlock,
+    GroupManagerAssignment,
+    GroupMembershipRequest,
     Message,
     MessageReport,
     Organisation,
+    OrganisationApplication,
     StoredFile,
     User,
 )
@@ -50,6 +57,22 @@ def _ensure_mysql_constraints(engine: Engine) -> None:
     inspector = inspect(engine)
     if engine.dialect.name != "mysql":
         return
+
+    role_check = next((constraint for constraint in inspector.get_check_constraints("users")
+                       if constraint["name"] == "ck_users_role"), None)
+    if role_check is not None and "security_reviewer" not in role_check["sqltext"]:
+        with engine.begin() as connection:
+            connection.execute(text(
+                "INSERT IGNORE INTO group_manager_assignments (conversation_id, user_id) "
+                "SELECT member.conversation_id, member.user_id FROM conversation_members AS member "
+                "JOIN conversations AS chat ON chat.id = member.conversation_id AND chat.kind = 'group' "
+                "JOIN users AS account ON account.id = member.user_id AND account.organisation_id = chat.organisation_id "
+                "WHERE account.role = 'group_manager' AND account.is_active = TRUE"
+            ))
+            connection.execute(text(
+                "ALTER TABLE users DROP CHECK ck_users_role, ADD CONSTRAINT ck_users_role "
+                "CHECK (role IN ('employee', 'group_manager', 'user_admin', 'security_reviewer', 'org_admin'))"
+            ))
 
     if "request_thread_id" not in {column["name"] for column in inspector.get_columns("external_reports")}:
         with engine.begin() as connection:
@@ -124,7 +147,16 @@ def upgrade_dev_schema(engine: Engine | None = None) -> None:
     email_type = "VARCHAR(254) NULL"
     if active_engine.dialect.name == "mysql":
         email_type = "VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL"
-    _ensure_columns(active_engine, "users", {"email": email_type})
+    _ensure_columns(active_engine, "users", {"email": email_type, "is_invited": "BOOLEAN NOT NULL DEFAULT FALSE"})
+    _ensure_columns(active_engine, "auth_sessions", {"mfa_verified": "BOOLEAN NOT NULL DEFAULT FALSE"})
+    _ensure_columns(active_engine, "organisations", {"require_confidential_attachments": "BOOLEAN NOT NULL DEFAULT FALSE"})
+    _ensure_columns(active_engine, "audit_events", {
+        "outcome": "VARCHAR(16) NOT NULL DEFAULT 'success'",
+        "reason_code": "VARCHAR(64) NULL",
+        "request_id": "VARCHAR(32) NULL",
+        "target_type": "VARCHAR(32) NULL",
+        "target_id": "INT NULL",
+    })
     inspector = inspect(active_engine)
     email_keys = inspector.get_unique_constraints("users") + inspector.get_indexes("users")
     if not any(key["name"] == "uq_users_email" for key in email_keys):

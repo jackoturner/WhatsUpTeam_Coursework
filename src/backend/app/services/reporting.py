@@ -13,8 +13,9 @@ from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Message
 from app.models.message_report import MessageReport
 from app.models.user import User
-from app.services.access import require_conversation_member, require_org_admin
-from app.services.audit import record_event
+from app.services.access import require_conversation_member, require_security_reviewer
+from app.services.audit import Outcome, record_event, record_platform_event, record_report_access
+from app.services.retention import audit_cutoff, report_cutoff
 from app.views.messaging import iso_utc
 from app.views.reporting import (
     AuditEventList,
@@ -28,14 +29,14 @@ Reporter = aliased(User)
 Reviewer = aliased(User)
 
 
-def _report_query(admin: User):
+def _report_query(admin: User, cutoff: int):
     return (
         select(MessageReport, Message, Conversation, Reporter, Reviewer.username)
         .join(Message, Message.id == MessageReport.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
         .join(Reporter, Reporter.id == MessageReport.reporter_id)
         .outerjoin(Reviewer, Reviewer.id == MessageReport.reviewed_by_user_id)
-        .where(Conversation.organisation_id == admin.organisation_id)
+        .where(Conversation.organisation_id == admin.organisation_id, MessageReport.created_at >= cutoff)
     )
 
 
@@ -61,14 +62,17 @@ def list_reports(
     limit: int,
     offset: int = 0,
     review_status: str | None = None,
+    *,
+    source_ip: str,
 ) -> ReportList:
-    require_org_admin(admin)
-    query = _report_query(admin)
+    require_security_reviewer(admin)
+    cutoff = report_cutoff()
+    query = _report_query(admin, cutoff)
     count_query = (
         select(func.count(MessageReport.id))
         .join(Message, Message.id == MessageReport.message_id)
         .join(Conversation, Conversation.id == Message.conversation_id)
-        .where(Conversation.organisation_id == admin.organisation_id)
+        .where(Conversation.organisation_id == admin.organisation_id, MessageReport.created_at >= cutoff)
     )
     if review_status is not None:
         query = query.where(MessageReport.review_status == review_status)
@@ -77,8 +81,15 @@ def list_reports(
         query.order_by(MessageReport.id.desc()).offset(offset).limit(limit)
     ).all()
     total = db.scalar(count_query) or 0
+    reports = [_report_view(row) for row in rows]
+    if reports:
+        record_report_access(
+            db, organisation_id=admin.organisation_id, actor_user_id=admin.id,
+            source_ip=source_ip, report_ids=[report.id for report in reports],
+        )
+        db.commit()
     return ReportList(
-        reports=[_report_view(row) for row in rows],
+        reports=reports,
         total=total,
         offset=offset,
         limit=limit,
@@ -91,21 +102,32 @@ def list_audit_events(
     limit: int,
     offset: int = 0,
     event_type: str | None = None,
+    *,
+    outcome: Outcome | None = None,
+    source_ip: str = "unknown",
 ) -> AuditEventList:
-    require_org_admin(admin)
+    require_security_reviewer(admin)
+    cutoff = audit_cutoff()
     query = select(AuditEvent, User.username).outerjoin(
         User, User.id == AuditEvent.actor_user_id
-    ).where(AuditEvent.organisation_id == admin.organisation_id)
+    ).where(AuditEvent.organisation_id == admin.organisation_id, AuditEvent.occurred_at >= cutoff)
     count_query = select(func.count(AuditEvent.id)).where(
-        AuditEvent.organisation_id == admin.organisation_id
+        AuditEvent.organisation_id == admin.organisation_id, AuditEvent.occurred_at >= cutoff
     )
     if event_type is not None:
         query = query.where(AuditEvent.event_type == event_type)
         count_query = count_query.where(AuditEvent.event_type == event_type)
+    if outcome is not None:
+        query = query.where(AuditEvent.outcome == outcome)
+        count_query = count_query.where(AuditEvent.outcome == outcome)
     rows = db.execute(
         query.order_by(AuditEvent.id.desc()).offset(offset).limit(limit)
     ).all()
     total = db.scalar(count_query) or 0
+    record_platform_event(
+        "audit_log_accessed", "success", organisation_id=admin.organisation_id,
+        actor_user_id=admin.id, source_ip=source_ip, results=len(rows), offset=offset,
+    )
     return AuditEventList(
         events=[
             AuditEventView(
@@ -115,6 +137,11 @@ def list_audit_events(
                 timestamp=iso_utc(event.occurred_at),
                 source_ip=event.source_ip,
                 details=event.details,
+                outcome=event.outcome,
+                reason_code=event.reason_code,
+                request_id=event.request_id,
+                target_type=event.target_type,
+                target_id=event.target_id,
             )
             for event, username in rows
         ],
@@ -131,8 +158,8 @@ def update_report_status(
     review_status: str,
     source_ip: str,
 ) -> ReportView:
-    require_org_admin(admin)
-    row = db.execute(_report_query(admin).where(MessageReport.id == report_id)).first()
+    require_security_reviewer(admin)
+    row = db.execute(_report_query(admin, report_cutoff()).where(MessageReport.id == report_id)).first()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Report not found.")
     report = row[0]
@@ -146,11 +173,15 @@ def update_report_status(
         actor_user_id=admin.id,
         source_ip=source_ip,
         details=f"Report {report.id} status changed to {review_status}.",
+        target_type="report", target_id=report.id,
     )
+    record_report_access(
+        db, organisation_id=admin.organisation_id, actor_user_id=admin.id,
+        source_ip=source_ip, report_ids=[report_id],
+    )
+    response = _report_view((*row[:4], admin.username))
     db.commit()
-    db.refresh(report)
-    updated = db.execute(_report_query(admin).where(MessageReport.id == report.id)).one()
-    return _report_view(updated)
+    return response
 
 
 EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
@@ -225,6 +256,7 @@ def submit_report(
         actor_user_id=user.id,
         source_ip=source_ip,
         details=f"Message {message.id} reported.",
+        target_type="message", target_id=message.id,
     )
     try:
         db.commit()

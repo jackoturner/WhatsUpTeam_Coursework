@@ -65,6 +65,11 @@ CREATE TABLE audit_events (
     source_ip VARCHAR(45) NOT NULL,
     details VARCHAR(255) NOT NULL,
     occurred_at BIGINT NOT NULL,
+    outcome VARCHAR(16) NOT NULL DEFAULT 'success',
+    reason_code VARCHAR(64) NULL,
+    request_id VARCHAR(32) NULL,
+    target_type VARCHAR(32) NULL,
+    target_id INT NULL,
     INDEX ix_audit_events_organisation_id (organisation_id, id),
     CONSTRAINT fk_audit_events_organisation
         FOREIGN KEY (organisation_id) REFERENCES organisations (id) ON DELETE RESTRICT,

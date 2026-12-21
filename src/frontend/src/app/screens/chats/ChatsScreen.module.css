@@ -160,6 +160,17 @@
   display: grid;
   gap: 2px;
   min-width: 0;
+  flex: 1;
+}
+
+.unreadBadge {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: #fff;
+  background: var(--color-primary-active);
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .conversationInfo strong,

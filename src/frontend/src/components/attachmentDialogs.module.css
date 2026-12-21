@@ -49,7 +49,6 @@
   cursor: not-allowed;
 }
 
-.previewNotice,
 .form {
   margin: 0;
   padding: 14px 18px;
@@ -57,10 +56,8 @@
   font-size: 12px;
 }
 
-.previewNotice {
-  border-bottom: 1px solid var(--color-divider);
-  color: var(--color-warning);
-  background: var(--color-warning-bg);
+.viewerLink {
+  text-decoration: none;
 }
 
 .preview {
@@ -130,8 +127,7 @@
   }
 
   .header,
-  .form,
-  .previewNotice {
+  .form {
     padding-right: 14px;
     padding-left: 14px;
   }

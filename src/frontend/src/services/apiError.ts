@@ -10,6 +10,8 @@ export type ApiErrorKind =
   | 'network'
   | 'unexpected';
 
+export const FILE_SIZE_ERROR = 'File exceeds the maximum allowed size.';
+
 const DEFAULT_MESSAGES: Record<ApiErrorKind, string> = {
   unauthenticated: 'Please sign in to continue.',
   forbidden: 'You do not have access to this resource.',

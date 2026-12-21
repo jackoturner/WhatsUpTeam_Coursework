@@ -1,8 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import Button from './Button';
+import { protectedPreviewLink, protectedViewerHost } from '../services/protectedPreview';
 import type { ChatConversation, MessageAttachment } from '../types/api';
 import styles from './attachmentDialogs.module.css';
+import uiStyles from './ui.module.css';
+
+export function AttachmentPreviewAction({ attachment, onPreview }: {
+  attachment: MessageAttachment;
+  onPreview(attachment: MessageAttachment): void;
+}) {
+  if (!attachment.is_confidential) {
+    return <Button variant="ghost" onClick={() => onPreview(attachment)}>Preview</Button>;
+  }
+  const href = protectedPreviewLink(attachment.preview_url);
+  if (href === null) return <Button variant="ghost" disabled>Protected preview</Button>;
+  const viewer = protectedViewerHost();
+  if (viewer !== undefined) {
+    return (
+      <Button variant="ghost" onClick={() => viewer.postMessage({
+        type: 'open-confidential-preview', path: attachment.preview_url,
+      })}>Protected preview</Button>
+    );
+  }
+  return (
+    <a href={href} className={`${uiStyles.button} ${uiStyles.ghost} ${styles.viewerLink}`}
+      title="Opens the registered Windows companion">
+      Protected preview
+    </a>
+  );
+}
 
 interface AttachmentPreviewDialogProps {
   attachment: MessageAttachment | null;
@@ -14,10 +41,10 @@ export function AttachmentPreviewDialog({ attachment, onClose }: AttachmentPrevi
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (attachment !== null && dialog !== null && !dialog.open) dialog.showModal();
+    if (attachment !== null && !attachment.is_confidential && dialog !== null && !dialog.open) dialog.showModal();
   }, [attachment]);
 
-  if (attachment === null) return null;
+  if (attachment === null || attachment.is_confidential) return null;
 
   return (
     <dialog
@@ -32,15 +59,10 @@ export function AttachmentPreviewDialog({ attachment, onClose }: AttachmentPrevi
       <header className={styles.header}>
         <div>
           <h2 id="attachment-preview-title">Preview attachment</h2>
-          <p>{attachment.filename} · {attachment.is_confidential ? 'Confidential · preview only' : 'Non-confidential'}</p>
+          <p>{attachment.filename} · Non-confidential</p>
         </div>
         <button type="button" className={styles.close} aria-label="Close preview" onClick={onClose}>×</button>
       </header>
-      {attachment.is_confidential && (
-        <p className={styles.previewNotice}>
-          Confidential files cannot be downloaded in the app. A preview cannot prevent screenshots or all browser-level copying.
-        </p>
-      )}
       <div className={styles.preview}>
         {attachment.content_type.startsWith('image/') ? (
           <img src={attachment.preview_url} alt={attachment.filename} />

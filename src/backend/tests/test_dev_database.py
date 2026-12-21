@@ -50,6 +50,33 @@ def test_dev_schema_upgrade_adds_attachment_and_report_columns_without_losing_ro
 
     assert "message_id" in file_columns
     assert {"review_status", "reviewed_by_user_id", "reviewed_at"} <= report_columns
+    assert inspect(engine).has_table("group_membership_requests")
     assert stored_file_count == 1
     assert email_index["unique"]
     assert existing_email is None
+
+
+def test_audit_upgrade_preserves_legacy_events_and_attachment_defaults():
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE organisations (id INTEGER PRIMARY KEY, name VARCHAR(100) NOT NULL)"))
+        connection.execute(text("INSERT INTO organisations VALUES (1, 'Existing organisation')"))
+        connection.execute(text(
+            "CREATE TABLE audit_events (id INTEGER PRIMARY KEY, organisation_id INTEGER NOT NULL, "
+            "event_type VARCHAR(64) NOT NULL, actor_user_id INTEGER, source_ip VARCHAR(45) NOT NULL, "
+            "details VARCHAR(255) NOT NULL, occurred_at BIGINT NOT NULL)"
+        ))
+        connection.execute(text(
+            "INSERT INTO audit_events VALUES (1, 1, 'message_reported', NULL, '127.0.0.1', 'Existing event.', 1)"
+        ))
+
+    upgrade_dev_schema(engine)
+    upgrade_dev_schema(engine)
+
+    with engine.connect() as connection:
+        assert connection.execute(text(
+            "SELECT event_type, outcome, request_id FROM audit_events WHERE id = 1"
+        )).one() == ("message_reported", "success", None)
+        assert not connection.execute(text(
+            "SELECT require_confidential_attachments FROM organisations WHERE id = 1"
+        )).scalar_one()

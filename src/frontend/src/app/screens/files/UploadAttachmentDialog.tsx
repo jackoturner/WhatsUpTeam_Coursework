@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import Button from '../../../components/Button';
+import { FILE_SIZE_ERROR } from '../../../services/apiError';
+import { MAX_ATTACHMENT_BYTES } from '../../../types/api';
 import type { ChatConversation } from '../../../types/api';
 import styles from './FilesScreen.module.css';
-
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
 interface UploadAttachmentDialogProps {
   conversations: ChatConversation[];
   onClose(): void;
   onUpload(conversationId: number, file: File, confidential: boolean): Promise<boolean>;
+  onFileChange(): void;
   open: boolean;
+  requireConfidential: boolean;
   uploading: boolean;
   uploadError: string | null;
 }
@@ -19,7 +21,9 @@ export default function UploadAttachmentDialog({
   conversations,
   onClose,
   onUpload,
+  onFileChange,
   open,
+  requireConfidential,
   uploading,
   uploadError,
 }: UploadAttachmentDialogProps) {
@@ -27,6 +31,7 @@ export default function UploadAttachmentDialog({
   const [conversationId, setConversationId] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [classification, setClassification] = useState('');
+  const attachmentClassification = requireConfidential ? 'confidential' : classification;
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
@@ -37,12 +42,15 @@ export default function UploadAttachmentDialog({
   }, [open]);
 
   function chooseFile(selected: File | undefined) {
+    onFileChange();
     setProblem(null);
     setFile(selected ?? null);
-    if (selected !== undefined && selected.size > MAX_FILE_BYTES) {
-      setProblem('This file exceeds the 10 MB upload limit.');
+    if (selected !== undefined && selected.size > MAX_ATTACHMENT_BYTES) {
+      setProblem(FILE_SIZE_ERROR);
     }
   }
+
+  const error = problem ?? uploadError;
 
   function dropFile(event: DragEvent<HTMLLabelElement>) {
     event.preventDefault();
@@ -50,8 +58,8 @@ export default function UploadAttachmentDialog({
   }
 
   async function submit() {
-    if (conversationId === '' || file === null || classification === '' || file.size > MAX_FILE_BYTES) return;
-    const uploaded = await onUpload(Number(conversationId), file, classification === 'confidential');
+    if (conversationId === '' || file === null || attachmentClassification === '' || file.size > MAX_ATTACHMENT_BYTES) return;
+    const uploaded = await onUpload(Number(conversationId), file, attachmentClassification === 'confidential');
     if (uploaded) {
       setFile(null);
       setClassification('');
@@ -91,7 +99,7 @@ export default function UploadAttachmentDialog({
           <path d="M5 14v5h14v-5" />
         </svg>
         <strong>{file?.name ?? 'Drop a file here or browse'}</strong>
-        <span>{file === null ? 'PDF, PNG, JPEG, WebP or TXT · Up to 10 MB' : `${file.size.toLocaleString()} bytes · ${file.type || 'Type checked on upload'}`}</span>
+        <span>{file === null ? 'PDF, PNG, JPEG, WebP or TXT · Up to 10 MiB' : `${file.size.toLocaleString()} bytes · ${file.type || 'Type checked on upload'}`}</span>
       </label>
       <div className={styles.dialogFields}>
         <label>
@@ -103,18 +111,17 @@ export default function UploadAttachmentDialog({
             ))}
           </select>
         </label>
-        <fieldset>
+        {requireConfidential ? <p>Your organisation requires confidential attachments.</p> : <fieldset>
           <legend>Classification</legend>
           <label><input type="radio" name="file-classification" value="confidential" checked={classification === 'confidential'} onChange={() => setClassification('confidential')} disabled={uploading} /> Confidential</label>
           <label><input type="radio" name="file-classification" value="non-confidential" checked={classification === 'non-confidential'} onChange={() => setClassification('non-confidential')} disabled={uploading} /> Non-confidential</label>
-        </fieldset>
+        </fieldset>}
       </div>
-      {problem !== null && <p className={styles.dialogError} role="alert">{problem}</p>}
-      {uploadError !== null && <p className={styles.dialogError} role="alert">{uploadError}</p>}
+      {error !== null && <p className={styles.dialogError} role="alert">{error}</p>}
       <div className={styles.dialogActions}>
         <Button variant="ghost" disabled={uploading} onClick={onClose}>Cancel</Button>
         <Button
-          disabled={uploading || file === null || file.size > MAX_FILE_BYTES || conversationId === '' || classification === ''}
+          disabled={uploading || file === null || file.size > MAX_ATTACHMENT_BYTES || conversationId === '' || attachmentClassification === ''}
           onClick={() => void submit()}
         >
           {uploading ? 'Uploading…' : 'Upload attachment'}

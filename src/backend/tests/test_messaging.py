@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import time
 from urllib.parse import quote
 
 import pytest
@@ -14,15 +15,16 @@ from app.models.audit_event import AuditEvent
 from app.models.base import Base
 from app.models.conversation import Conversation, ConversationMember
 from app.models.message import Message
+from app.models.message_report import MessageReport
 from app.models.organisation import Organisation
 from app.models.user import User
 from app.services.auth import (
     CSRF_COOKIE,
     CSRF_HEADER,
     hash_password,
-    login_rate_limiter,
 )
 from app.services.file_storage import MAX_ATTACHMENT_BYTES
+from app.prune_security_records import prune
 
 PASSWORD = "correct horse battery staple"
 PASSWORD_HASH = hash_password(PASSWORD)
@@ -85,7 +87,13 @@ def world(database) -> World:
     admin = _user("admin1", "org_admin", org1.id)
     other_employee = _user("other_employee", "employee", org2.id)
     other_admin = _user("other_admin", "org_admin", org2.id)
-    database.add_all([employee, colleague, outsider, manager, inactive, admin, other_employee, other_admin])
+    reviewer = _user("reviewer1", "security_reviewer", org1.id)
+    other_reviewer = _user("other_reviewer", "security_reviewer", org2.id)
+    user_admin = _user("user_admin1", "user_admin", org1.id)
+    database.add_all([
+        employee, colleague, outsider, manager, inactive, admin, other_employee, other_admin,
+        reviewer, other_reviewer, user_admin,
+    ])
     database.flush()
 
     conversation = Conversation(organisation_id=org1.id, kind="group", name="Team", created_at=0)
@@ -109,7 +117,7 @@ def world(database) -> World:
 
 
 @pytest.fixture
-def sign_in(database):
+def sign_in(database, signed_in_client):
     """Returns a function that signs a new client in as the given user."""
 
     def override_db():
@@ -118,17 +126,8 @@ def sign_in(database):
     app.dependency_overrides[get_db] = override_db
 
     def _sign_in(username: str) -> TestClient:
-        login_rate_limiter.reset()
-        client = TestClient(app, base_url="https://testserver")
-        client.get("/api/auth/csrf")
-        email = database.scalar(select(User.email).where(User.username == username))
-        response = client.post(
-            "/api/auth/login",
-            json={"email": email, "password": PASSWORD},
-            headers=csrf(client),
-        )
-        assert response.status_code == 200, response.text
-        return client
+        user = database.scalar(select(User).where(User.username == username))
+        return signed_in_client(app, database, user)
 
     yield _sign_in
     app.dependency_overrides.clear()
@@ -140,6 +139,12 @@ def csrf(client: TestClient) -> dict[str, str]:
     return {CSRF_HEADER: token}
 
 
+def enable_external(*admins):
+    for admin in admins:
+        response = admin.put("/api/external/policy", json={"mode": "registered"}, headers=csrf(admin))
+        assert response.status_code == 200, response.text
+
+
 def test_external_request_requires_consent_and_admin_can_block_reporting_domain(sign_in, world, monkeypatch):
     monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
     request_limit.reset()
@@ -148,6 +153,9 @@ def test_external_request_requires_consent_and_admin_can_block_reporting_domain(
     unrelated = sign_in("colleague")
     admin = sign_in("admin1")
     other_admin = sign_in("other_admin")
+    reviewer = sign_in("reviewer1")
+    other_reviewer = sign_in("other_reviewer")
+    enable_external(admin, other_admin)
 
     threads = "/api/external/threads"
     request = sender.post(threads, json={"address": "employee1@one.test"}, headers=csrf(sender))
@@ -167,17 +175,23 @@ def test_external_request_requires_consent_and_admin_can_block_reporting_domain(
     sent = sender.post(messages, json={"body": "Hello from the other workspace"}, headers=csrf(sender))
     assert sent.status_code == 201
     assert recipient.get(messages).json()[0]["is_mine"] is False
+    sender_summary = sender.get(threads).json()["threads"][0]
+    recipient_summary = recipient.get(threads).json()["threads"][0]
+    assert sender_summary["last_message_id"] == sent.json()["id"]
+    assert sender_summary["last_received_message_id"] is None
+    assert recipient_summary["last_received_message_id"] == sent.json()["id"]
     report = f"{messages}/{sent.json()['id']}/report"
     assert sender.post(report, json={"reason": "Own message"}, headers=csrf(sender)).status_code == 404
     assert recipient.post(report, json={"reason": "Unexpected contact"}, headers=csrf(recipient)).status_code == 204
     assert recipient.get("/api/external/reports").status_code == 403
-    assert other_admin.get("/api/external/reports").json() == []
-    reports = admin.get("/api/external/reports").json()
+    assert admin.get("/api/external/reports").status_code == 403
+    assert other_reviewer.get("/api/external/reports").json() == []
+    reports = reviewer.get("/api/external/reports").json()
     assert reports[0]["domain"] == "two.test"
     block = f"/api/external/reports/{reports[0]['id']}/block"
     assert other_admin.post(block, headers=csrf(other_admin)).status_code == 404
     assert admin.post(block, headers=csrf(admin)).status_code == 204
-    assert admin.get("/api/external/reports").json()[0]["blocked"] is True
+    assert reviewer.get("/api/external/reports").json()[0]["blocked"] is True
     assert recipient.post(messages, json={"body": "Blocked reply"}, headers=csrf(recipient)).status_code == 403
     assert sender.post(messages, json={"body": "Blocked follow-up"}, headers=csrf(sender)).status_code == 403
     assert sender.post(threads, json={"address": "colleague@one.test"}, headers=csrf(sender)).status_code == 403
@@ -225,6 +239,9 @@ def test_external_policy_and_connection_revocation_are_enforced(sign_in, world, 
     threads = "/api/external/threads"
 
     assert sender.get(policy).status_code == 403
+    assert admin.get(policy).json()["mode"] == "disabled"
+    assert sender.post(threads, headers=csrf(sender), json={"address": "contact+desk@two.test"}).status_code == 403
+    enable_external(sign_in("other_admin"))
     assert admin.put(policy, json={"mode": "disabled"}).status_code == 403
     assert admin.put(policy, headers=csrf(admin), json={"mode": "trusted", "trusted_domains": ["unknown.test"]}).status_code == 422
     assert admin.put(policy, headers=csrf(admin), json={"mode": "trusted"}).status_code == 200
@@ -249,7 +266,7 @@ def test_external_policy_and_connection_revocation_are_enforced(sign_in, world, 
     assert sender.patch(thread, headers=csrf(sender), json={"decision": "revoked"}).json()["status"] == "revoked"
     assert recipient.get(messages).status_code == 403
     assert recipient.get(threads).json()["threads"][0]["last_message"] is None
-    events = {event["event_type"] for event in admin.get("/api/admin/audit-events").json()["events"]}
+    events = {event["event_type"] for event in sign_in("reviewer1").get("/api/admin/audit-events").json()["events"]}
     assert {"external_policy_updated", "external_contact_requested", "external_contact_revoked"} <= events
 
 
@@ -259,6 +276,7 @@ def test_external_request_can_be_cancelled_only_by_its_sender(sign_in, world, mo
     alice = sign_in("employee1")
     recipient = sign_in("other_employee")
     threads = "/api/external/threads"
+    enable_external(sign_in("admin1"), sign_in("other_admin"))
 
     request = alice.post(threads, headers=csrf(alice), json={"address": "contact+desk@two.test"})
     thread = f"{threads}/{request.json()['id']}"
@@ -267,13 +285,15 @@ def test_external_request_can_be_cancelled_only_by_its_sender(sign_in, world, mo
     assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "accepted"}).status_code == 409
 
 
-def test_reporting_request_declines_it_and_admin_can_block_only_its_sender(sign_in, world, monkeypatch):
+def test_reporting_request_declines_it_and_reviewer_can_block_only_its_sender(sign_in, world, monkeypatch):
     monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
     request_limit.reset()
     sender = sign_in("other_employee")
     recipient = sign_in("colleague")
     peer = sign_in("employee1")
-    admin = sign_in("admin1")
+    enable_external(sign_in("admin1"), sign_in("other_admin"))
+    admin = sign_in("reviewer1")
+    other_reviewer = sign_in("other_reviewer")
     other_admin = sign_in("other_admin")
     threads = "/api/external/threads"
 
@@ -313,9 +333,9 @@ def test_reporting_request_declines_it_and_admin_can_block_only_its_sender(sign_
     assert reports[0]["kind"] == "request"
     assert reports[0]["body"] == pending["introduction"]
     assert reports[0]["sender"] == "contact+desk@two.test"
-    assert other_admin.get("/api/external/reports").json() == []
+    assert other_reviewer.get("/api/external/reports").json() == []
     block = f"/api/external/reports/{reports[0]['id']}/block-user"
-    assert other_admin.post(block, headers=csrf(other_admin)).status_code == 404
+    assert other_reviewer.post(block, headers=csrf(other_reviewer)).status_code == 404
     assert recipient.post(block, headers=csrf(recipient)).status_code == 403
     assert admin.post(block, headers=csrf(admin)).status_code == 204
     assert admin.get("/api/external/reports").json()[0]["user_blocked"] is True
@@ -326,7 +346,9 @@ def test_reporting_request_declines_it_and_admin_can_block_only_its_sender(sign_
     allowed = other_admin.post(threads, headers=csrf(other_admin), json={"address": "manager1@one.test"})
     assert allowed.status_code == 200
     domain_block = f"/api/external/reports/{reports[0]['id']}/block"
-    assert admin.post(domain_block, headers=csrf(admin)).status_code == 204
+    assert admin.post(domain_block, headers=csrf(admin)).status_code == 403
+    policy_admin = sign_in("admin1")
+    assert policy_admin.post(domain_block, headers=csrf(policy_admin)).status_code == 204
     assert other_admin.post(threads, headers=csrf(other_admin), json={"address": "outsider@one.test"}).status_code == 403
 
 
@@ -391,7 +413,7 @@ def test_starting_direct_chat_requires_csrf(sign_in, world, database):
     assert response.status_code == 403
 
 
-def test_employees_can_create_groups_but_only_managers_can_manage_them(
+def test_group_management_requires_assignment_or_organisation_admin(
     sign_in, world, database
 ):
     """MVP rule: group creation is open to employees; management is not."""
@@ -414,6 +436,16 @@ def test_employees_can_create_groups_but_only_managers_can_manage_them(
     assert renamed.status_code == 403
 
     manager = sign_in("manager1")
+    group_url = f"/api/groups/{group_id}"
+    assert manager.patch(group_url, json={"name": "Unassigned"}, headers=csrf(manager)).status_code == 404
+    manager_id = database.scalar(select(User.id).where(User.username == "manager1"))
+    admin = sign_in("admin1")
+    assignment_url = f"{group_url}/managers/{manager_id}"
+    assert admin.put(assignment_url, json={"assigned": True}, headers=csrf(admin)).status_code == 200
+    management = manager.get("/api/groups?include_managed=true").json()["groups"]
+    assigned = next(group for group in management if group["id"] == group_id)
+    assert assigned["can_manage"] and not assigned["is_member"]
+    assert manager.get(f"/api/conversations/{group_id}/messages").status_code == 404
     renamed = manager.patch(
         f"/api/groups/{group_id}",
         json={"name": "Renamed by manager"},
@@ -421,10 +453,13 @@ def test_employees_can_create_groups_but_only_managers_can_manage_them(
     )
     assert renamed.status_code == 200, renamed.text
     assert renamed.json()["name"] == "Renamed by manager"
+    assert admin.put(assignment_url, json={"assigned": False}, headers=csrf(admin)).status_code == 200
+    assert manager.patch(group_url, json={"name": "Unassigned again"}, headers=csrf(manager)).status_code == 404
 
 
 def test_group_member_management_keeps_group_nonempty_and_audits_changes(sign_in, world, database):
     manager = sign_in("manager1")
+    reviewer = sign_in("colleague")
     colleague = database.scalar(select(User).where(User.username == "colleague"))
     outsider = database.scalar(select(User).where(User.username == "outsider"))
 
@@ -435,12 +470,28 @@ def test_group_member_management_keeps_group_nonempty_and_audits_changes(sign_in
     )
     group_id = created.json()["id"]
 
-    added = manager.post(
+    requested = manager.post(
         f"/api/groups/{group_id}/members",
         json={"member_ids": [outsider.id]},
         headers=csrf(manager),
     )
-    assert added.status_code == 200
+    assert requested.status_code == 200
+    assert {member["username"] for member in requested.json()["members"]} == {"manager1", "colleague"}
+    pending = requested.json()["membership_requests"][0]
+    assert pending["user_id"] == outsider.id
+    assert pending["can_review"] is False
+    review_url = f"/api/groups/{group_id}/member-requests/{pending['id']}"
+    assert manager.patch(
+        review_url,
+        json={"decision": "approve"},
+        headers=csrf(manager),
+    ).status_code == 403
+    added = reviewer.patch(
+        review_url,
+        json={"decision": "approve"},
+        headers=csrf(reviewer),
+    )
+    assert added.status_code == 200, added.text
     assert {member["username"] for member in added.json()["members"]} == {
         "manager1",
         "colleague",
@@ -469,9 +520,95 @@ def test_group_member_management_keeps_group_nonempty_and_audits_changes(sign_in
     ).all()
     assert {event.event_type for event in group_events} == {
         "group_created",
+        "group_membership_requested",
         "group_members_added",
         "group_member_removed",
     }
+    approved_event = next(event for event in group_events if event.event_type == "group_members_added")
+    assert approved_event.actor_user_id == colleague.id
+    assert f"Requested by user {manager_id}." in approved_event.details
+
+
+def test_admin_can_manage_nonmember_group_and_join_only_after_member_approval(sign_in, world, database):
+    admin = sign_in("admin1")
+    member = sign_in("employee1")
+    other_admin = sign_in("other_admin")
+    admin_id = database.scalar(select(User.id).where(User.username == "admin1"))
+    other_admin_id = database.scalar(select(User.id).where(User.username == "other_admin"))
+    group_id = member.post("/api/groups", json={"name": "Private group"}, headers=csrf(member)).json()["id"]
+    group_url = f"/api/groups/{group_id}"
+    chat_url = f"/api/conversations/{group_id}"
+    assert member.post(
+        f"{chat_url}/messages", json={"body": SECRET_BODY}, headers=csrf(member)
+    ).status_code == 201
+
+    def group_ids(client, path):
+        return {group["id"] for group in client.get(path).json()["groups"]}
+
+    directory = "/api/groups?include_managed=true"
+    assert group_id not in group_ids(admin, "/api/groups")
+    assert group_id not in group_ids(other_admin, directory)
+    groups = admin.get(directory).json()["groups"]
+    group = next(group for group in groups if group["id"] == group_id)
+    assert group["can_manage"] is True
+    assert group["is_member"] is False
+    assert SECRET_BODY not in str(group)
+    assert all(chat["id"] != group_id for chat in admin.get("/api/conversations").json()["conversations"])
+    assert other_admin.patch(
+        group_url, json={"name": "Cross-tenant edit"}, headers=csrf(other_admin)
+    ).status_code == 404
+    assert admin.patch(group_url, json={"name": "Renamed group"}, headers=csrf(admin)).status_code == 200
+    assert admin.post(
+        f"{group_url}/members", json={"member_ids": [other_admin_id]}, headers=csrf(admin)
+    ).status_code == 404
+
+    requested = admin.post(
+        f"{group_url}/members", json={"member_ids": [admin_id]}, headers=csrf(admin)
+    )
+    assert requested.status_code == 200, requested.text
+    pending = requested.json()["membership_requests"][0]
+    assert pending["can_review"] is False
+    review_url = f"{group_url}/member-requests/{pending['id']}"
+    assert admin.patch(review_url, json={"decision": "approve"}, headers=csrf(admin)).status_code == 404
+    assert other_admin.patch(
+        review_url, json={"decision": "approve"}, headers=csrf(other_admin)
+    ).status_code == 404
+    assert admin.get(f"{chat_url}/messages").status_code == 404
+    assert admin.get(f"{chat_url}/attachments").status_code == 404
+    assert member.patch(review_url, json={"decision": "approve"}).status_code == 403
+
+    declined = member.patch(review_url, json={"decision": "decline"}, headers=csrf(member))
+    assert declined.status_code == 200, declined.text
+    assert declined.json()["membership_requests"] == []
+    assert admin.get(f"{chat_url}/messages").status_code == 404
+
+    requested_again = admin.post(
+        f"{group_url}/members", json={"member_ids": [admin_id]}, headers=csrf(admin)
+    )
+    assert requested_again.status_code == 200, requested_again.text
+    pending_again = requested_again.json()["membership_requests"][0]
+    assert pending_again["id"] != pending["id"]
+    assert member.patch(review_url, json={"decision": "approve"}, headers=csrf(member)).status_code == 404
+    withdrawn = admin.patch(
+        f"{group_url}/member-requests/{pending_again['id']}",
+        json={"decision": "decline"},
+        headers=csrf(admin),
+    )
+    assert withdrawn.status_code == 200, withdrawn.text
+    assert withdrawn.json()["membership_requests"] == []
+    assert admin.get(f"{chat_url}/messages").status_code == 404
+
+    requested_for_approval = admin.post(
+        f"{group_url}/members", json={"member_ids": [admin_id]}, headers=csrf(admin)
+    )
+    assert requested_for_approval.status_code == 200, requested_for_approval.text
+    request_id = requested_for_approval.json()["membership_requests"][0]["id"]
+    review_url = f"{group_url}/member-requests/{request_id}"
+    approved = member.patch(review_url, json={"decision": "approve"}, headers=csrf(member))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["membership_requests"] == []
+    assert admin_id in {m["user_id"] for m in approved.json()["members"]}
+    assert admin.get(f"{chat_url}/messages").json()["messages"][0]["body"] == SECRET_BODY
 
 
 def test_admin_user_management_is_tenant_scoped_and_prevents_lockout(sign_in, world, database):
@@ -484,20 +621,19 @@ def test_admin_user_management_is_tenant_scoped_and_prevents_lockout(sign_in, wo
         json={
             "email": "new.person@one.test",
             "display_name": "New Person",
-            "password": "a strong initial password",
             "role": "employee",
         },
         headers=csrf(admin),
     )
     assert created.status_code == 201
     assert created.json()["email"] == "new.person@one.test"
-    assert created.json()["is_active"] is True
+    assert created.json()["is_active"] is False
+    assert created.json()["is_invited"] is True
     created_user = database.scalar(select(User).where(User.email == "new.person@one.test"))
     assert created_user is not None
     assert created_user.organisation_id == database.scalar(
         select(User.organisation_id).where(User.username == "admin1")
     )
-    assert created_user.password_hash != "a strong initial password"
     assert employee.get("/api/admin/users").status_code == 403
     other_emails = {user["email"] for user in other_admin.get("/api/admin/users").json()["users"]}
     assert "new.person@one.test" not in other_emails
@@ -520,7 +656,7 @@ def test_admin_user_management_is_tenant_scoped_and_prevents_lockout(sign_in, wo
     assert last_admin.status_code == 409
 
 
-def test_admin_can_update_report_review_status_only_in_their_organisation(sign_in, world, database):
+def test_reviewer_can_update_report_review_status_only_in_their_organisation(sign_in, world, database):
     colleague = sign_in("colleague")
     submitted = colleague.post(
         f"/api/messages/{world.message_id}/reports",
@@ -528,8 +664,8 @@ def test_admin_can_update_report_review_status_only_in_their_organisation(sign_i
         headers=csrf(colleague),
     )
     assert submitted.status_code == 204
-    admin = sign_in("admin1")
-    other_admin = sign_in("other_admin")
+    admin = sign_in("reviewer1")
+    other_admin = sign_in("other_reviewer")
     report = admin.get("/api/admin/reports").json()["reports"][0]
 
     updated = admin.patch(
@@ -545,7 +681,7 @@ def test_admin_can_update_report_review_status_only_in_their_organisation(sign_i
 
     assert updated.status_code == 200
     assert updated.json()["review_status"] == "in_review"
-    assert updated.json()["reviewed_by_username"] == "admin1"
+    assert updated.json()["reviewed_by_username"] == "reviewer1"
     assert cross_org.status_code == 404
     review_event = database.scalar(
         select(AuditEvent).where(AuditEvent.event_type == "message_report_reviewed")
@@ -554,8 +690,48 @@ def test_admin_can_update_report_review_status_only_in_their_organisation(sign_i
     assert "Potential phishing" not in review_event.details
 
 
+def test_user_administrator_can_offboard_employees_only(sign_in, world, database):
+    operator = sign_in("user_admin1")
+    employee = sign_in("employee1")
+    employee_id = database.scalar(select(User.id).where(User.username == "employee1"))
+    privileged_id = database.scalar(select(User.id).where(User.username == "admin1"))
+    assert operator.post("/api/admin/users", json={
+        "email": "unexpected-privilege@one.test", "display_name": "Privileged", "role": "org_admin",
+    }, headers=csrf(operator)).status_code == 403
+    assert operator.patch(f"/api/admin/users/{employee_id}", json={"role": "user_admin"},
+                          headers=csrf(operator)).status_code == 403
+    assert operator.patch(f"/api/admin/users/{privileged_id}", json={"is_active": False},
+                          headers=csrf(operator)).status_code == 403
+    disabled = operator.patch(f"/api/admin/users/{employee_id}", json={"is_active": False}, headers=csrf(operator))
+    assert disabled.status_code == 200
+    assert not disabled.json()["is_active"]
+    assert employee.get("/api/auth/me").status_code == 401
+    change = database.scalar(select(AuditEvent).where(AuditEvent.event_type == "user_updated"))
+    assert "active True to False" in change.details
+    assert operator.get("/api/external/policy").status_code == 403
+
+
+def test_retention_excludes_old_evidence_and_keeps_original_chat(sign_in, world, database, monkeypatch):
+    monkeypatch.setenv("REPORT_RETENTION_DAYS", "1")
+    monkeypatch.setenv("AUDIT_RETENTION_DAYS", "1")
+    member = sign_in("colleague")
+    assert member.post(f"/api/messages/{world.message_id}/reports", json={"reason": "For review"},
+                       headers=csrf(member)).status_code == 204
+    report = database.scalar(select(MessageReport))
+    event = database.scalar(select(AuditEvent).where(AuditEvent.event_type == "message_reported"))
+    report.created_at = event.occurred_at = int(time.time()) - 2 * 86400
+    database.commit()
+    reviewer = sign_in("reviewer1")
+    assert reviewer.get("/api/admin/reports").json()["reports"] == []
+    assert reviewer.get("/api/admin/audit-events?event_type=message_reported").json()["events"] == []
+    counts = prune(database)
+    database.commit()
+    assert counts["internal_reports"] == counts["audit_events"] == 1
+    assert database.get(Message, world.message_id).body == SECRET_BODY
+
+
 def test_report_and_audit_lists_are_tenant_scoped_and_paginated(sign_in, world):
-    admin = sign_in("admin1")
+    admin = sign_in("reviewer1")
     first_page = admin.get("/api/admin/audit-events?limit=1&offset=0")
     next_page = admin.get("/api/admin/audit-events?limit=1&offset=1")
 
@@ -644,6 +820,19 @@ def test_conversation_attachment_is_validated_private_and_member_scoped(sign_in,
     assert downloaded.content == image
     assert downloaded.headers["x-content-type-options"] == "nosniff"
     assert "attachment" in downloaded.headers["content-disposition"].lower()
+
+    reviewer = sign_in("reviewer1")
+    audit = reviewer.get("/api/admin/audit-events").json()["events"]
+    by_request = {event["request_id"]: event for event in audit}
+    preview_event = by_request[previewed.headers["x-request-id"]]
+    assert preview_event["event_type"] == "attachment_preview_authorized"
+    assert preview_event["target_id"] == metadata["id"]
+    assert by_request[downloaded.headers["x-request-id"]]["event_type"] == "attachment_download_authorized"
+    denial = by_request[denied_download.headers["x-request-id"]]
+    assert denial["outcome"] == "denied"
+    assert denial["reason_code"] == "confidential_download_disabled"
+    assert "confidential.png" not in preview_event["details"]
+    assert all(event["actor_username"] != "other_employee" for event in audit)
 
     invalid = employee.post(
         f"/api/conversations/{world.conversation_id}/attachments",
@@ -877,11 +1066,85 @@ def test_report_is_stored_and_audited_without_the_message_text(sign_in, world, d
     assert "example.com" not in event.details
 
 
-def test_only_org_admins_can_list_reports_and_audit_events(sign_in, world):
-    employee = sign_in("employee1")
+def test_only_security_reviewers_can_list_reports_and_audit_events(sign_in, world):
+    for username in ("employee1", "admin1", "user_admin1", "manager1"):
+        client = sign_in(username)
+        assert client.get("/api/admin/reports").status_code == 403
+        assert client.get("/api/admin/audit-events").status_code == 403
 
-    assert employee.get("/api/admin/reports").status_code == 403
-    assert employee.get("/api/admin/audit-events").status_code == 403
+
+def test_attachment_policy_is_enforced_on_new_uploads_and_audited(sign_in, world, monkeypatch, tmp_path):
+    monkeypatch.setenv("ATTACHMENT_STORAGE_PATH", str(tmp_path))
+    admin = sign_in("admin1")
+    employee = sign_in("employee1")
+    reviewer = sign_in("reviewer1")
+    other_reviewer = sign_in("other_reviewer")
+    base = f"/api/conversations/{world.conversation_id}/attachments"
+    headers = {**csrf(employee), "Content-Type": "application/octet-stream", "X-File-Name": "test.txt"}
+    earlier = employee.post(base, content=b"Earlier attachment", headers=headers)
+    assert earlier.status_code == 201
+    original = earlier.json()["attachments"][0]
+    assert original["can_download"] is True
+    update = {"require_confidential_attachments": True}
+    denied = employee.patch("/api/admin/organisation", json=update, headers=csrf(employee))
+    assert denied.status_code == 403
+    configured = admin.patch("/api/admin/organisation", json=update, headers=csrf(admin))
+    assert configured.status_code == 200
+    assert configured.json()["require_confidential_attachments"] is True
+    assert other_reviewer.get("/api/auth/me").json()["organisation"]["require_confidential_attachments"] is False
+
+    uploaded = employee.post(
+        f"{base}?confidential=false",
+        content=b"Synthetic confidential contents",
+        headers=headers,
+    )
+    assert uploaded.status_code == 201
+    attachment = uploaded.json()["attachments"][0]
+    assert attachment["is_confidential"] is True
+    assert attachment["download_url"] is None
+
+    contacts = employee.get("/api/contacts").json()["contacts"]
+    colleague_id = next(contact["id"] for contact in contacts if contact["username"] == "colleague")
+    target = employee.post("/api/conversations/direct", json={"contact_id": colleague_id}, headers=csrf(employee))
+    assert target.status_code == 200
+    share = employee.post(
+        f"{base}/{original['id']}/share",
+        json={"target_conversation_id": target.json()["id"]},
+        headers=csrf(employee),
+    )
+    assert share.status_code == 201
+    assert share.json()["attachments"][0]["is_confidential"] is True
+    assert employee.get(original["download_url"]).status_code == 200
+
+    audit = reviewer.get("/api/admin/audit-events").json()["events"]
+    by_request = {item["request_id"]: item for item in audit}
+    event = by_request[uploaded.headers["x-request-id"]]
+    assert event["reason_code"] == "policy_enforced"
+    assert event["target_id"] == attachment["id"]
+    assert "requested confidential=False" in event["details"]
+    assert "effective confidential=True" in event["details"]
+    assert "Synthetic confidential contents" not in event["details"]
+    assert by_request[share.headers["x-request-id"]]["reason_code"] == "policy_enforced"
+    assert reviewer.get("/api/admin/audit-events?event_type=attachment_policy_updated").json()["total"] == 1
+    assert other_reviewer.get("/api/admin/audit-events").json()["total"] == 0
+
+
+def test_denied_role_change_is_recorded_for_the_requesting_workspace(sign_in, world, database):
+    employee = sign_in("employee1")
+    user_id = database.scalar(select(User.id).where(User.username == "employee1"))
+    response = employee.patch(f"/api/admin/users/{user_id}", json={"role": "group_manager"}, headers=csrf(employee))
+    assert response.status_code == 403
+    assert database.get(User, user_id).role == "employee"
+
+    path = "/api/admin/audit-events?event_type=user_update_denied&outcome=denied"
+    events = sign_in("reviewer1").get(path).json()["events"]
+    assert len(events) == 1
+    assert events[0]["target_type"] == "user"
+    assert events[0]["target_id"] == user_id
+    assert events[0]["reason_code"] == "permission_denied"
+    assert events[0]["request_id"] == response.headers["x-request-id"]
+    assert "Requested role: group_manager." in events[0]["details"]
+    assert sign_in("other_reviewer").get(path).json()["events"] == []
 
 
 def test_unauthenticated_requests_are_rejected(sign_in, world):
@@ -892,15 +1155,15 @@ def test_unauthenticated_requests_are_rejected(sign_in, world):
     assert client.get("/api/admin/reports").status_code == 401
 
 
-def test_admin_sees_reports_and_audit_events_for_their_organisation_only(sign_in, world):
+def test_reviewer_sees_reports_and_audit_events_for_their_organisation_only(sign_in, world):
     colleague = sign_in("colleague")
     colleague.post(
         f"/api/messages/{world.message_id}/reports",
         json={"reason": "Sensitive data request"},
         headers=csrf(colleague),
     )
-    admin = sign_in("admin1")
-    other_admin = sign_in("other_admin")
+    admin = sign_in("reviewer1")
+    other_admin = sign_in("other_reviewer")
 
     reports = admin.get("/api/admin/reports").json()["reports"]
     events = admin.get("/api/admin/audit-events").json()["events"]
@@ -908,7 +1171,7 @@ def test_admin_sees_reports_and_audit_events_for_their_organisation_only(sign_in
     assert len(reports) == 1
     assert reports[0]["reporter_username"] == "colleague"
     assert reports[0]["message_body"] == SECRET_BODY
-    assert events[0]["event_type"] == "message_reported"
-    assert events[0]["actor_username"] == "colleague"
+    assert any(event["event_type"] == "message_reported" and event["actor_username"] == "colleague" for event in events)
+    assert any(event["event_type"] == "report_evidence_accessed" and event["actor_username"] == "reviewer1" for event in events)
     assert other_admin.get("/api/admin/reports").json()["reports"] == []
-    assert other_admin.get("/api/admin/audit-events").json()["events"] == []
+    assert other_admin.get("/api/admin/audit-events?event_type=report_evidence_accessed").json()["events"] == []

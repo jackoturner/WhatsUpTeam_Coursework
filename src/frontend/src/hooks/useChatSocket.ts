@@ -48,7 +48,7 @@ export function useChatSocket({ enabled, onMessage, onError }: UseChatSocketOpti
       };
 
       ws.onmessage = (event: MessageEvent) => {
-        if (typeof event.data !== 'string') return;
+        if (disposed || typeof event.data !== 'string') return;
         try {
           const parsed = parseWsChatEvent(JSON.parse(event.data) as unknown);
           if (parsed.type === 'message.created') {

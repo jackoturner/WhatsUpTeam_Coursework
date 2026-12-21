@@ -22,6 +22,10 @@ export function readNumber(record: JsonRecord, key: string): number {
   return value;
 }
 
+export function readNullableNumber(record: JsonRecord, key: string): number | null {
+  return record[key] === null || record[key] === undefined ? null : readNumber(record, key);
+}
+
 export function readBoolean(record: JsonRecord, key: string): boolean {
   const value = record[key];
   if (typeof value !== 'boolean') {

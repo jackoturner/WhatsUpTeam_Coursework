@@ -19,6 +19,7 @@ export default function AdminOrganisationScreen() {
   const { state, updateUser, handleError } = useAuth();
   const user = state.status === 'authenticated' ? state.user : null;
   const [name, setName] = useState(user?.organisation.name ?? '');
+  const [requireConfidential, setRequireConfidential] = useState(user?.organisation.require_confidential_attachments ?? false);
   const [members, setMembers] = useState<MemberLoad>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -27,6 +28,9 @@ export default function AdminOrganisationScreen() {
   useEffect(() => {
     if (user !== null) setName(user.organisation.name);
   }, [user?.organisation.id, user?.organisation.name]);
+  useEffect(() => {
+    if (user !== null) setRequireConfidential(user.organisation.require_confidential_attachments);
+  }, [user?.organisation.id, user?.organisation.require_confidential_attachments]);
 
   useEffect(() => {
     let active = true;
@@ -44,6 +48,8 @@ export default function AdminOrganisationScreen() {
 
   if (user === null) return null;
   const currentUser = user;
+  const nameChanged = name.trim() !== user.organisation.name;
+  const policyChanged = requireConfidential !== user.organisation.require_confidential_attachments;
 
   async function saveOrganisation(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -51,9 +57,13 @@ export default function AdminOrganisationScreen() {
     setProblem(null);
     setNotice(null);
     try {
-      const updated = await api.admin.updateOrganisation(name.trim());
+      const updated = await api.admin.updateOrganisation({
+        name: nameChanged ? name.trim() : undefined,
+        require_confidential_attachments: policyChanged ? requireConfidential : undefined,
+      });
       updateUser({ ...currentUser, organisation: updated });
       setName(updated.name);
+      setRequireConfidential(updated.require_confidential_attachments);
       setNotice('Organisation settings updated.');
     } catch (error) {
       setProblem(handleError(error));
@@ -98,7 +108,12 @@ export default function AdminOrganisationScreen() {
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-          <Button type="submit" disabled={busy || name.trim() === '' || name.trim() === user.organisation.name}>
+          <label>
+            <input type="checkbox" checked={requireConfidential} disabled={busy}
+              onChange={(event) => setRequireConfidential(event.target.checked)} />
+            Require confidential classification for new uploads and reshares
+          </label>
+          <Button type="submit" disabled={busy || name.trim() === '' || !(nameChanged || policyChanged)}>
             {busy ? 'Saving…' : 'Save changes'}
           </Button>
         </form>
