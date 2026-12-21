@@ -9,6 +9,7 @@ class StoredFileView(BaseModel):
     is_confidential: bool
     created_at: str
     can_download: bool
+    can_unshare: bool = False
     preview_url: str
     download_url: str | None
 

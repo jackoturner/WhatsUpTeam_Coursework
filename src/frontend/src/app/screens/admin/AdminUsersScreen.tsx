@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import AdminTabs from '../../../components/AdminTabs';
 import Button from '../../../components/Button';
 import Link from '../../../components/Link';
+import Modal from '../../../components/Modal';
 import PageHeader from '../../../components/PageHeader';
 import TextField from '../../../components/TextField';
 import { useAuth } from '../../../features/auth/AuthContext';
@@ -16,11 +16,11 @@ type Load<T> =
   | { status: 'loading' }
   | { status: 'ready'; items: T[] }
   | { status: 'error'; text: string };
-type UserDraft = { role: Role; isActive: boolean };
+type UserEdit = { user: ManagedUser; role: Role; isActive: boolean; email: string };
 const PAGE_SIZE = 10;
 
 function roleLabel(role: Role): string {
-  if (role === 'org_admin') return 'IT Admin';
+  if (role === 'org_admin') return 'Organisation administrator';
   return role === 'group_manager' ? 'Group Manager' : 'Employee';
 }
 
@@ -33,8 +33,8 @@ export default function AdminUsersScreen() {
   const { handleError } = useAuth();
   const [load, setLoad] = useState<Load<ManagedUser>>({ status: 'loading' });
   const [recentEvents, setRecentEvents] = useState<Load<AuditEvent>>({ status: 'loading' });
-  const [drafts, setDrafts] = useState<Record<number, UserDraft>>({});
-  const [username, setUsername] = useState('');
+  const [editing, setEditing] = useState<UserEdit | null>(null);
+  const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<Role>('employee');
@@ -50,10 +50,6 @@ export default function AdminUsersScreen() {
   async function refresh() {
     const users = await api.admin.listUsers();
     setLoad({ status: 'ready', items: users });
-    setDrafts(Object.fromEntries(users.map((user) => [
-      user.id,
-      { role: user.role, isActive: user.is_active },
-    ])));
   }
 
   useEffect(() => {
@@ -62,10 +58,6 @@ export default function AdminUsersScreen() {
       .then((users) => {
         if (!active) return;
         setLoad({ status: 'ready', items: users });
-        setDrafts(Object.fromEntries(users.map((user) => [
-          user.id,
-          { role: user.role, isActive: user.is_active },
-        ])));
       })
       .catch((error: unknown) => {
         if (active) setLoad({ status: 'error', text: handleError(error) });
@@ -95,7 +87,7 @@ export default function AdminUsersScreen() {
     return load.items.filter((user) => {
       const matchesQuery = needle === ''
         || user.display_name.toLowerCase().includes(needle)
-        || user.username.toLowerCase().includes(needle);
+        || user.email?.toLowerCase().includes(needle) === true;
       const matchesRole = roleFilter === 'all' || user.role === roleFilter;
       const matchesStatus = statusFilter === 'all'
         || (statusFilter === 'active' ? user.is_active : !user.is_active);
@@ -111,9 +103,9 @@ export default function AdminUsersScreen() {
     setProblem(null);
     setNotice(null);
     try {
-      await api.admin.createUser({ username, displayName, password, role });
+      await api.admin.createUser({ email, displayName, password, role });
       await refresh();
-      setUsername('');
+      setEmail('');
       setDisplayName('');
       setPassword('');
       setRole('employee');
@@ -127,29 +119,32 @@ export default function AdminUsersScreen() {
     }
   }
 
-  async function saveUser(user: ManagedUser) {
-    const draft = drafts[user.id];
-    if (draft === undefined) return;
-    if (draft.role !== user.role && !window.confirm(`Change ${user.username} to ${roleLabel(draft.role)}?`)) {
-      setDrafts((current) => ({ ...current, [user.id]: { role: user.role, isActive: draft.isActive } }));
-      return;
-    }
-    if (draft.isActive !== user.is_active && !window.confirm(`${draft.isActive ? 'Reactivate' : 'Deactivate'} ${user.username}?`)) {
-      setDrafts((current) => ({ ...current, [user.id]: { ...draft, isActive: user.is_active } }));
-      return;
-    }
+  async function saveUser(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (editing === null) return;
+    const { user, role, isActive, email } = editing;
     setBusy(true);
     setProblem(null);
     setNotice(null);
     try {
-      await api.admin.updateUser(user.id, draft);
+      const assignedEmail = email.trim();
+      await api.admin.updateUser(user.id, { role, isActive, ...(assignedEmail ? { email: assignedEmail } : {}) });
       await refresh();
-      setNotice(`Updated ${user.username}.`);
+      setEditing(null);
+      setNotice(`Updated ${user.display_name}.`);
     } catch (error) {
       setProblem(handleError(error));
     } finally {
       setBusy(false);
     }
+  }
+
+  function closeUserDialog() {
+    if (busy) return;
+    setEditing(null);
+    setShowCreate(false);
+    setPassword('');
+    setProblem(null);
   }
 
   const activeCount = load.status === 'ready' ? load.items.filter((user) => user.is_active).length : 0;
@@ -159,52 +154,23 @@ export default function AdminUsersScreen() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="Organisation administration"
-        description="Manage users, roles and security for your organisation."
+        title="User management"
+        description="Manage organisation members, roles and account status."
+        action={<Button onClick={() => { setProblem(null); setShowCreate(true); }}>Add user</Button>}
         icon={<><circle cx="9" cy="8" r="3" /><path d="M3 20v-1a6 6 0 0 1 12 0v1zM17 8h4M19 6v4M17 16h4" /></>}
       />
-      <AdminTabs active="/admin/users" />
-      {problem !== null && <p className={styles.error} role="alert">{problem}</p>}
+      {!showCreate && editing === null && problem !== null && <p className={styles.error} role="alert">{problem}</p>}
       {notice !== null && <p className={styles.success} role="status">{notice}</p>}
 
       <div className={styles.contentGrid}>
-        <section className={styles.card} aria-labelledby="users-heading">
-          <div className={styles.cardHeading}>
-            <div>
-              <h2 id="users-heading">User management</h2>
-              <p className={styles.muted}>Manage organisation members and account roles.</p>
-            </div>
-            <Button onClick={() => setShowCreate((visible) => !visible)}>
-              {showCreate ? 'Close' : 'Add user'}
-            </Button>
-          </div>
-          {showCreate && (
-            <form className={styles.createForm} onSubmit={(event) => void createUser(event)}>
-              <h3>Create user</h3>
-              <div className={styles.formGrid}>
-                <TextField label="Username" autoComplete="off" maxLength={32} required value={username} onChange={(event) => setUsername(event.target.value)} />
-                <TextField label="Display name" autoComplete="name" maxLength={100} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
-                <TextField label="Initial password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required hint="At least 12 characters." value={password} onChange={(event) => setPassword(event.target.value)} />
-                <label className={styles.field}>
-                  Role
-                  <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
-                    {ROLES.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
-                  </select>
-                </label>
-              </div>
-              <Button type="submit" disabled={busy || password.length < 12}>
-                {busy ? 'Creating…' : 'Create user'}
-              </Button>
-            </form>
-          )}
-
+        <section className={styles.card} aria-label="Organisation users">
           <div className={styles.filters}>
             <label className="visually-hidden" htmlFor="user-search">Search users</label>
             <input
               id="user-search"
               className={styles.search}
               type="search"
-              placeholder="Search name or username"
+              placeholder="Search name or email"
               value={query}
               onChange={(event) => {
                 setQuery(event.target.value);
@@ -232,56 +198,28 @@ export default function AdminUsersScreen() {
                 <table className={styles.table}>
                   <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
                   <tbody>
-                    {pageUsers.map((user) => {
-                      const draft = drafts[user.id];
-                      if (draft === undefined) return null;
-                      return (
-                        <tr key={user.id}>
-                          <td className={styles.userName}>
-                            <strong>{user.display_name}</strong>
-                            <span>{user.username}</span>
-                          </td>
-                          <td>
-                            <label className="visually-hidden" htmlFor={`role-${user.id}`}>Role for {user.username}</label>
-                            <select
-                              id={`role-${user.id}`}
-                              value={draft.role}
-                              onChange={(event) => setDrafts((current) => ({
-                                ...current,
-                                [user.id]: { ...draft, role: event.target.value as Role },
-                              }))}
-                            >
-                              {ROLES.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
-                            </select>
-                          </td>
-                          <td>
-                            <span className={draft.isActive ? styles.statusActive : styles.statusInactive}>
-                              {draft.isActive ? 'Active' : 'Inactive'}
-                            </span>
-                            <label className={styles.statusToggle}>
-                              <span className="visually-hidden">{draft.isActive ? 'Deactivate' : 'Activate'} {user.username}</span>
-                              <input
-                                type="checkbox"
-                                checked={draft.isActive}
-                                onChange={(event) => setDrafts((current) => ({
-                                  ...current,
-                                  [user.id]: { ...draft, isActive: event.target.checked },
-                                }))}
-                              />
-                            </label>
-                          </td>
-                          <td>
-                            <Button
-                              variant="ghost"
-                              disabled={busy || (draft.role === user.role && draft.isActive === user.is_active)}
-                              onClick={() => void saveUser(user)}
-                            >
-                              Save
-                            </Button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {pageUsers.map((user) => (
+                      <tr key={user.id}>
+                        <td className={styles.userName}>
+                          <strong>{user.display_name}</strong>
+                          <span>{user.email ?? "Email not assigned"}</span>
+                        </td>
+                        <td>{roleLabel(user.role)}</td>
+                        <td>
+                          <span className={user.is_active ? styles.statusActive : styles.statusInactive}>
+                            {user.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td>
+                          <Button variant="ghost" aria-label={`Edit ${user.display_name}`} onClick={() => {
+                            setProblem(null);
+                            setEditing({ user, role: user.role, isActive: user.is_active, email: '' });
+                          }}>
+                            Edit
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
                     {pageUsers.length === 0 && <tr><td colSpan={4}>No users match these filters.</td></tr>}
                   </tbody>
                 </table>
@@ -303,7 +241,7 @@ export default function AdminUsersScreen() {
               <div className={styles.summaryGrid}>
                 <div className={styles.summaryCard}><strong>{activeCount}</strong><span>Active users</span></div>
                 <div className={styles.summaryCard}><strong>{managerCount}</strong><span>Group managers</span></div>
-                <div className={styles.summaryCard}><strong>{adminCount}</strong><span>IT administrators</span></div>
+                <div className={styles.summaryCard}><strong>{adminCount}</strong><span>Organisation administrators</span></div>
               </div>
             ) : (
               <p className={styles.muted} aria-busy={load.status === 'loading'}>
@@ -314,7 +252,7 @@ export default function AdminUsersScreen() {
           <section className={styles.card} aria-labelledby="recent-events-heading">
             <div className={styles.cardHeading}>
               <h2 id="recent-events-heading">Recent security events</h2>
-              <Link to="/admin/audit">View audit log</Link>
+              <Link to="/admin/audit?tab=audit">View audit log</Link>
             </div>
             {recentEvents.status === 'loading' && <p className={styles.muted} aria-busy="true">Loading recent events…</p>}
             {recentEvents.status === 'error' && <p className={styles.error} role="alert">{recentEvents.text}</p>}
@@ -334,6 +272,55 @@ export default function AdminUsersScreen() {
           </section>
         </aside>
       </div>
+
+      <Modal open={showCreate} title="Add user" onClose={closeUserDialog}>
+        <form onSubmit={(event) => void createUser(event)}>
+          {problem !== null && <p className={styles.error} role="alert">{problem}</p>}
+          <div className={styles.formGrid}>
+            <TextField label="Email address" type="email" autoComplete="off" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} />
+            <TextField label="Display name" autoComplete="name" maxLength={100} required value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
+            <TextField label="Initial password" type="password" autoComplete="new-password" minLength={12} maxLength={128} required hint="At least 12 characters." value={password} onChange={(event) => setPassword(event.target.value)} />
+            <label className={styles.field}>
+              Role
+              <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
+                {ROLES.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
+              </select>
+            </label>
+          </div>
+          <Button type="submit" disabled={busy || password.length < 12}>
+            {busy ? 'Creating…' : 'Create user'}
+          </Button>
+        </form>
+      </Modal>
+      <Modal open={editing !== null} title="Edit user" subtitle={editing?.user.display_name} onClose={closeUserDialog}>
+        {editing !== null && (
+          <form onSubmit={(event) => void saveUser(event)}>
+            {problem !== null && <p className={styles.error} role="alert">{problem}</p>}
+            {editing.user.email === null && (
+              <TextField label="Assign sign-in email" type="email" maxLength={254} autoComplete="off"
+                value={editing.email} onChange={(event) => setEditing({ ...editing, email: event.target.value })} />
+            )}
+            <label className={styles.field}>
+              Role
+              <select value={editing.role} onChange={(event) => setEditing({ ...editing, role: event.target.value as Role })}>
+                {ROLES.map((item) => <option key={item} value={item}>{roleLabel(item)}</option>)}
+              </select>
+            </label>
+            <label className={styles.field}>
+              Account status
+              <select value={editing.isActive ? 'active' : 'inactive'} onChange={(event) => setEditing({ ...editing, isActive: event.target.value === 'active' })}>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </label>
+            <Button type="submit" disabled={busy || (
+              editing.email.trim() === '' && editing.role === editing.user.role && editing.isActive === editing.user.is_active
+            )}>
+              {busy ? 'Saving…' : 'Save changes'}
+            </Button>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

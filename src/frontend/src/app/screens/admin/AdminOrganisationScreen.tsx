@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import AdminTabs from '../../../components/AdminTabs';
 import Button from '../../../components/Button';
 import Notice from '../../../components/Notice';
 import PageHeader from '../../../components/PageHeader';
@@ -74,7 +73,6 @@ export default function AdminOrganisationScreen() {
         description="Manage the identity and membership of your current organisation."
         icon={<><path d="M3 21h18M5 21V7l7-4 7 4v14M9 10h1M14 10h1M9 14h1M14 14h1M10 21v-3h4v3" /></>}
       />
-      <AdminTabs active="/admin/organisation" />
       {problem !== null && <Notice tone="error">{problem}</Notice>}
       {notice !== null && <Notice tone="success">{notice}</Notice>}
       <section className={styles.card} aria-labelledby="organisation-profile-heading">

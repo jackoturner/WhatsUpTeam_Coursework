@@ -55,6 +55,7 @@ def database():
 def _user(username: str, role: str, organisation_id: int) -> User:
     return User(
         username=username,
+        email=f"{username}@sample.test",
         display_name=username.title(),
         password_hash=PASSWORD_HASH,
         role=role,
@@ -137,7 +138,7 @@ def sign_in(database):
         client.get("/api/auth/csrf")
         response = client.post(
             "/api/auth/login",
-            json={"username": username, "password": PASSWORD},
+            json={"email": f"{username}@sample.test", "password": PASSWORD},
             headers=csrf(client),
         )
         assert response.status_code == 200, response.text

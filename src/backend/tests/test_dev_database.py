@@ -12,6 +12,7 @@ def test_dev_schema_upgrade_adds_attachment_and_report_columns_without_losing_ro
         connection.execute(text(
             "CREATE TABLE users (id INTEGER PRIMARY KEY, organisation_id INTEGER NOT NULL)"
         ))
+        connection.execute(text("INSERT INTO users VALUES (1, 1)"))
         connection.execute(text(
             "CREATE TABLE conversations (id INTEGER PRIMARY KEY)"
         ))
@@ -40,11 +41,15 @@ def test_dev_schema_upgrade_adds_attachment_and_report_columns_without_losing_ro
 
     file_columns = {column["name"] for column in inspect(engine).get_columns("stored_files")}
     report_columns = {column["name"] for column in inspect(engine).get_columns("message_reports")}
+    email_index = next(index for index in inspect(engine).get_indexes("users") if index["name"] == "uq_users_email")
     with engine.connect() as connection:
         stored_file_count = connection.execute(
             text("SELECT COUNT(*) FROM stored_files WHERE storage_key = 'sample-key'")
         ).scalar_one()
+        existing_email = connection.execute(text("SELECT email FROM users WHERE id = 1")).scalar_one()
 
     assert "message_id" in file_columns
     assert {"review_status", "reviewed_by_user_id", "reviewed_at"} <= report_columns
     assert stored_file_count == 1
+    assert email_index["unique"]
+    assert existing_email is None

@@ -9,6 +9,12 @@ import {
   parseChatMessage,
   parseConversation,
   parseContact,
+  parseExternalInbox,
+  parseExternalList,
+  parseExternalMessage,
+  parseExternalPolicy,
+  parseExternalReport,
+  parseExternalThread,
   parseGroup,
   parseManagedUser,
   parseOrganisationProfile,
@@ -61,7 +67,7 @@ export const liveApi: WhatsUpApi = {
         listOf('files', parseAttachment),
       );
     },
-    async uploadAttachment(conversationId, file, confidential) {
+    async uploadAttachment(conversationId, file, confidential, caption = '') {
       await ensureCsrfToken();
       const params = new URLSearchParams({ confidential: String(confidential) });
       return parseOrThrow(
@@ -71,11 +77,18 @@ export const liveApi: WhatsUpApi = {
           {
             body: file,
             contentType: 'application/octet-stream',
-            headers: { 'X-File-Name': encodeURIComponent(file.name) },
+            headers: {
+              'X-File-Name': encodeURIComponent(file.name),
+              'X-Message-Body': encodeURIComponent(caption),
+            },
           },
         ),
         parseChatMessage,
       );
+    },
+    async unshareAttachment(conversationId, fileId) {
+      await ensureCsrfToken();
+      await request('DELETE', `/api/conversations/${id(conversationId)}/attachments/${id(fileId)}`);
     },
     async reshareAttachment(sourceConversationId, fileId, targetConversationId) {
       await ensureCsrfToken();
@@ -93,6 +106,56 @@ export const liveApi: WhatsUpApi = {
   contacts: {
     async list() {
       return parseOrThrow(await request('GET', '/api/contacts'), listOf('contacts', parseContact));
+    },
+  },
+  external: {
+    async inbox() {
+      return parseOrThrow(await request('GET', '/api/external/threads'), parseExternalInbox);
+    },
+    async requestContact(address, introduction) {
+      await ensureCsrfToken();
+      return parseOrThrow(await request('POST', '/api/external/threads', { json: { address, introduction } }), parseExternalThread);
+    },
+    async decide(threadId, decision) {
+      await ensureCsrfToken();
+      return parseOrThrow(await request('PATCH', `/api/external/threads/${id(threadId)}`, { json: { decision } }), parseExternalThread);
+    },
+    async reportRequest(threadId, reason) {
+      await ensureCsrfToken();
+      return parseOrThrow(await request('POST', `/api/external/threads/${id(threadId)}/report`, { json: { reason } }), parseExternalThread);
+    },
+    async messages(threadId, beforeId) {
+      const query = beforeId === undefined ? '' : `?before_id=${id(beforeId)}`;
+      return parseOrThrow(await request('GET', `/api/external/threads/${id(threadId)}/messages${query}`), parseExternalList(parseExternalMessage));
+    },
+    async send(threadId, body) {
+      await ensureCsrfToken();
+      return parseOrThrow(await request('POST', `/api/external/threads/${id(threadId)}/messages`, { json: { body } }), parseExternalMessage);
+    },
+    async report(threadId, messageId, reason) {
+      await ensureCsrfToken();
+      await request('POST', `/api/external/threads/${id(threadId)}/messages/${id(messageId)}/report`, { json: { reason } });
+    },
+    async reports(beforeId) {
+      const query = beforeId === undefined ? '' : `?before_id=${id(beforeId)}`;
+      return parseOrThrow(await request('GET', `/api/external/reports${query}`), parseExternalList(parseExternalReport));
+    },
+    async blockDomain(reportId) {
+      await ensureCsrfToken();
+      await request('POST', `/api/external/reports/${id(reportId)}/block`);
+    },
+    async blockUser(reportId) {
+      await ensureCsrfToken();
+      await request('POST', `/api/external/reports/${id(reportId)}/block-user`);
+    },
+    async policy() {
+      return parseOrThrow(await request('GET', '/api/external/policy'), parseExternalPolicy);
+    },
+    async updatePolicy(mode, trustedDomains) {
+      await ensureCsrfToken();
+      return parseOrThrow(await request('PUT', '/api/external/policy', {
+        json: { mode, trusted_domains: trustedDomains },
+      }), parseExternalPolicy);
     },
   },
 
@@ -173,20 +236,20 @@ export const liveApi: WhatsUpApi = {
     async listUsers() {
       return parseOrThrow(await request('GET', '/api/admin/users'), listOf('users', parseManagedUser));
     },
-    async createUser({ username, displayName, password, role }) {
+    async createUser({ email, displayName, password, role }) {
       await ensureCsrfToken();
       return parseOrThrow(
         await request('POST', '/api/admin/users', {
-          json: { username, display_name: displayName, password, role },
+          json: { email, display_name: displayName, password, role },
         }),
         parseManagedUser,
       );
     },
-    async updateUser(userId, { role, isActive }) {
+    async updateUser(userId, { role, isActive, email }) {
       await ensureCsrfToken();
       return parseOrThrow(
         await request('PATCH', `/api/admin/users/${id(userId)}`, {
-          json: { role, is_active: isActive },
+          json: { role, is_active: isActive, email },
         }),
         parseManagedUser,
       );
@@ -201,13 +264,20 @@ export const liveApi: WhatsUpApi = {
   },
 
   auth: {
+    async register({ organisationName, displayName, email, password }) {
+      await ensureCsrfToken();
+      const data = await request('POST', '/api/auth/register', {
+        json: { organisation_name: organisationName, display_name: displayName, email, password },
+      });
+      return parseOrThrow(data, parseUser);
+    },
     async me() {
       await ensureCsrfToken();
       return parseOrThrow(await request('GET', '/api/auth/me'), parseUser);
     },
-    async login(username, password) {
+    async login(email, password) {
       await ensureCsrfToken();
-      const data = await request('POST', '/api/auth/login', { json: { username, password } });
+      const data = await request('POST', '/api/auth/login', { json: { email, password } });
       return parseOrThrow(data, parseUser);
     },
     async logout() {

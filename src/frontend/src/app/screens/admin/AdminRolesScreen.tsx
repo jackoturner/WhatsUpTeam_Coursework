@@ -1,4 +1,3 @@
-import AdminTabs from '../../../components/AdminTabs';
 import PageHeader from '../../../components/PageHeader';
 import styles from './AdminUsersScreen.module.css';
 
@@ -23,7 +22,6 @@ export default function AdminRolesScreen() {
         description="Review the access available to each role in your organisation."
         icon={<><path d="M12 3 20 7v5c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7z" /><path d="m9 12 2 2 4-4" /></>}
       />
-      <AdminTabs active="/admin/roles" />
       <section className={styles.card} aria-labelledby="permissions-heading">
         <h2 id="permissions-heading">Permission matrix</h2>
         <p className={styles.muted}>

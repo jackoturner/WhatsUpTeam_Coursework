@@ -11,16 +11,16 @@ pytestmark = pytest.mark.acceptance
 def test_login_form_is_connected_to_the_live_auth_api(page, live_url):
     page.goto(f"{live_url}/login")
 
-    expect(page.get_by_label("Username")).to_have_attribute("required", "")
+    expect(page.get_by_label("Email address")).to_have_attribute("required", "")
     expect(page.get_by_label("Password", exact=True)).to_have_attribute("required", "")
     expect(page.get_by_text("Mock mode")).to_have_count(0)
     expect(page.get_by_text("Demo accounts:")).to_have_count(0)
 
-    page.get_by_label("Username").fill("unknown-test-user")
+    page.get_by_label("Email address").fill("unknown-test-user@example.test")
     page.get_by_label("Password", exact=True).fill("incorrect-test-password")
     page.get_by_role("button", name="Sign in").click()
 
-    expect(page.get_by_role("alert")).to_have_text("Invalid username or password.")
+    expect(page.get_by_role("alert")).to_have_text("Invalid email or password.")
     expect(page.get_by_label("Password", exact=True)).to_have_value("")
     expect(page).to_have_url(re.compile(r"/login$"))
 

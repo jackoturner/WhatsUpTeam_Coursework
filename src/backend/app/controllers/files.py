@@ -6,12 +6,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.services import file_storage
+from app.services import file_storage, messaging
 from app.services.access import client_ip
 from app.services.auth import current_user, verify_csrf
+from app.services.ws_manager import manager
 from app.views.auth import UserView, user_view
 from app.views.files import ReshareAttachmentRequest, StoredFileList
-from app.views.messaging import MessageView
+from app.views.messaging import MESSAGE_MAX_LENGTH, MessageView
 
 router = APIRouter(tags=["files"])
 
@@ -76,7 +77,14 @@ async def upload_attachment(
 ) -> MessageView:
     user = current_user(db, request)
     content = await _read_limited_body(request, file_storage.MAX_ATTACHMENT_BYTES)
-    return file_storage.store_attachment(
+    encoded_caption = request.headers.get("x-message-body", "")
+    try:
+        if len(encoded_caption) > MESSAGE_MAX_LENGTH * 12:
+            raise ValueError
+        caption = unquote(encoded_caption, errors="strict")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid attachment message.") from None
+    message = file_storage.store_attachment(
         db,
         user,
         conversation_id,
@@ -84,7 +92,26 @@ async def upload_attachment(
         content,
         confidential,
         client_ip(request),
+        caption,
     )
+    await manager.broadcast_message_created(
+        conversation_id, message, sender_id=user.id,
+        member_ids=messaging.conversation_member_ids(db, conversation_id),
+    )
+    return message
+
+
+@router.delete(
+    "/conversations/{conversation_id}/attachments/{file_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(verify_csrf)],
+)
+def unshare_attachment(
+    conversation_id: int, file_id: int, request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> None:
+    user = current_user(db, request)
+    file_storage.unshare_attachment(db, user, conversation_id, file_id, client_ip(request))
 
 
 @router.get("/conversations/{conversation_id}/attachments/{file_id}/preview")

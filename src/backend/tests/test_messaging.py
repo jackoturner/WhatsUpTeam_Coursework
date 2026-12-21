@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import get_db
 from app.main import app
+from app.controllers.external import request_limit
 from app.models.audit_event import AuditEvent
 from app.models.base import Base
 from app.models.conversation import Conversation, ConversationMember
@@ -46,9 +48,17 @@ def database():
     engine.dispose()
 
 
+def _email(username: str, organisation_id: int) -> str:
+    if username == "other_employee":
+        return "contact+desk@two.test"
+    domain = "one.test" if organisation_id == 1 else "two.test"
+    return f"{username}@{domain}"
+
+
 def _user(username: str, role: str, organisation_id: int) -> User:
     return User(
         username=username,
+        email=_email(username, organisation_id),
         display_name=username.title(),
         password_hash=PASSWORD_HASH,
         role=role,
@@ -111,9 +121,10 @@ def sign_in(database):
         login_rate_limiter.reset()
         client = TestClient(app, base_url="https://testserver")
         client.get("/api/auth/csrf")
+        email = database.scalar(select(User.email).where(User.username == username))
         response = client.post(
             "/api/auth/login",
-            json={"username": username, "password": PASSWORD},
+            json={"email": email, "password": PASSWORD},
             headers=csrf(client),
         )
         assert response.status_code == 200, response.text
@@ -127,6 +138,196 @@ def csrf(client: TestClient) -> dict[str, str]:
     token = client.cookies.get(CSRF_COOKIE)
     assert token is not None
     return {CSRF_HEADER: token}
+
+
+def test_external_request_requires_consent_and_admin_can_block_reporting_domain(sign_in, world, monkeypatch):
+    monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
+    request_limit.reset()
+    sender = sign_in("other_employee")
+    recipient = sign_in("employee1")
+    unrelated = sign_in("colleague")
+    admin = sign_in("admin1")
+    other_admin = sign_in("other_admin")
+
+    threads = "/api/external/threads"
+    request = sender.post(threads, json={"address": "employee1@one.test"}, headers=csrf(sender))
+    assert request.status_code == 200, request.text
+    thread_id = request.json()["id"]
+    thread = f"{threads}/{thread_id}"
+    messages = f"{thread}/messages"
+    assert request.json()["status"] == "pending"
+    assert recipient.get(threads).json()["threads"][0]["incoming"] is True
+    assert unrelated.get(threads).json()["threads"] == []
+    assert unrelated.get(messages).status_code == 404
+    assert sender.post(messages, json={"body": "Hello"}, headers=csrf(sender)).status_code == 403
+    assert sender.patch(thread, json={"decision": "accepted"}, headers=csrf(sender)).status_code == 403
+    assert recipient.patch(thread, json={"decision": "accepted"}).status_code == 403
+    assert recipient.patch(thread, json={"decision": "accepted"}, headers=csrf(recipient)).status_code == 200
+
+    sent = sender.post(messages, json={"body": "Hello from the other workspace"}, headers=csrf(sender))
+    assert sent.status_code == 201
+    assert recipient.get(messages).json()[0]["is_mine"] is False
+    report = f"{messages}/{sent.json()['id']}/report"
+    assert sender.post(report, json={"reason": "Own message"}, headers=csrf(sender)).status_code == 404
+    assert recipient.post(report, json={"reason": "Unexpected contact"}, headers=csrf(recipient)).status_code == 204
+    assert recipient.get("/api/external/reports").status_code == 403
+    assert other_admin.get("/api/external/reports").json() == []
+    reports = admin.get("/api/external/reports").json()
+    assert reports[0]["domain"] == "two.test"
+    block = f"/api/external/reports/{reports[0]['id']}/block"
+    assert other_admin.post(block, headers=csrf(other_admin)).status_code == 404
+    assert admin.post(block, headers=csrf(admin)).status_code == 204
+    assert admin.get("/api/external/reports").json()[0]["blocked"] is True
+    assert recipient.post(messages, json={"body": "Blocked reply"}, headers=csrf(recipient)).status_code == 403
+    assert sender.post(messages, json={"body": "Blocked follow-up"}, headers=csrf(sender)).status_code == 403
+    assert sender.post(threads, json={"address": "colleague@one.test"}, headers=csrf(sender)).status_code == 403
+    assert recipient.get(messages).json()[0]["body"] == "Hello from the other workspace"
+    assert sender.get(f"/api/conversations/{world.conversation_id}/messages").status_code == 404
+
+
+def test_send_attachment_with_caption_and_unshare_preserves_the_message(sign_in, world, monkeypatch, tmp_path):
+    monkeypatch.setenv("ATTACHMENT_STORAGE_PATH", str(tmp_path))
+    sender = sign_in("employee1")
+    member = sign_in("colleague")
+    outsider = sign_in("other_employee")
+    base = f"/api/conversations/{world.conversation_id}"
+    caption = "Here are the notes.\nThanks!"
+    upload = sender.post(
+        f"{base}/attachments", content=b"Example file",
+        headers={**csrf(sender), "x-file-name": "notes.txt", "x-message-body": quote(caption)},
+    )
+    assert upload.status_code == 201, upload.text
+    message = upload.json()
+    assert message["body"] == caption
+    metadata = message["attachments"][0]
+    assert sender.get(f"{base}/attachments").json()["files"][0]["can_unshare"] is True
+    assert member.get(f"{base}/attachments").json()["files"][0]["can_unshare"] is False
+    assert outsider.delete(metadata["download_url"], headers=csrf(outsider)).status_code == 404
+    assert member.delete(metadata["download_url"], headers=csrf(member)).status_code == 403
+    assert sender.delete(metadata["download_url"]).status_code == 403
+    assert sender.delete(metadata["download_url"], headers=csrf(sender)).status_code == 204
+    assert member.get(metadata["preview_url"]).status_code == 404
+    assert member.get(metadata["download_url"]).status_code == 404
+    assert sender.get(f"{base}/attachments").json()["files"] == []
+    saved = member.get(f"{base}/messages").json()["messages"][-1]
+    assert saved["body"] == caption
+    assert saved["attachments"] == []
+
+
+def test_external_policy_and_connection_revocation_are_enforced(sign_in, world, monkeypatch):
+    monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
+    request_limit.reset()
+    admin = sign_in("admin1")
+    sender = sign_in("employee1")
+    recipient = sign_in("other_employee")
+    outsider = sign_in("colleague")
+    policy = "/api/external/policy"
+    threads = "/api/external/threads"
+
+    assert sender.get(policy).status_code == 403
+    assert admin.put(policy, json={"mode": "disabled"}).status_code == 403
+    assert admin.put(policy, headers=csrf(admin), json={"mode": "trusted", "trusted_domains": ["unknown.test"]}).status_code == 422
+    assert admin.put(policy, headers=csrf(admin), json={"mode": "trusted"}).status_code == 200
+    assert sender.post(threads, headers=csrf(sender), json={"address": "contact+desk@two.test"}).status_code == 403
+    allowed = admin.put(policy, headers=csrf(admin), json={"mode": "trusted", "trusted_domains": ["two.test"]})
+    assert allowed.json()["trusted_domains"] == ["two.test"]
+
+    assert sender.post(threads, headers=csrf(sender), json={"address": "other_employee@two.test"}).status_code == 404
+    requested = sender.post(threads, headers=csrf(sender), json={"address": "Contact+Desk@TWO.TEST"})
+    assert requested.status_code == 200
+    assert requested.json()["contact"] == "contact+desk@two.test"
+    assert requested.json()["organisation"] is None
+    assert recipient.get(threads).json()["threads"][0]["organisation"] == "Org One"
+    thread = f"{threads}/{requested.json()['id']}"
+    assert outsider.patch(thread, headers=csrf(outsider), json={"decision": "declined"}).status_code == 404
+    assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "accepted"}).status_code == 200
+    messages = f"{thread}/messages"
+    assert sender.post(messages, headers=csrf(sender), json={"body": "A project update"}).status_code == 201
+
+    assert admin.put(policy, headers=csrf(admin), json={"mode": "disabled"}).status_code == 200
+    assert recipient.post(messages, headers=csrf(recipient), json={"body": "Reply"}).status_code == 403
+    assert sender.patch(thread, headers=csrf(sender), json={"decision": "revoked"}).json()["status"] == "revoked"
+    assert recipient.get(messages).status_code == 403
+    assert recipient.get(threads).json()["threads"][0]["last_message"] is None
+    events = {event["event_type"] for event in admin.get("/api/admin/audit-events").json()["events"]}
+    assert {"external_policy_updated", "external_contact_requested", "external_contact_revoked"} <= events
+
+
+def test_external_request_can_be_cancelled_only_by_its_sender(sign_in, world, monkeypatch):
+    monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
+    request_limit.reset()
+    alice = sign_in("employee1")
+    recipient = sign_in("other_employee")
+    threads = "/api/external/threads"
+
+    request = alice.post(threads, headers=csrf(alice), json={"address": "contact+desk@two.test"})
+    thread = f"{threads}/{request.json()['id']}"
+    assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "cancelled"}).status_code == 403
+    assert alice.patch(thread, headers=csrf(alice), json={"decision": "cancelled"}).json()["status"] == "cancelled"
+    assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "accepted"}).status_code == 409
+
+
+def test_reporting_request_declines_it_and_admin_can_block_only_its_sender(sign_in, world, monkeypatch):
+    monkeypatch.setenv("EXTERNAL_ORGANISATION_DOMAINS", '{"one.test":1,"two.test":2}')
+    request_limit.reset()
+    sender = sign_in("other_employee")
+    recipient = sign_in("colleague")
+    peer = sign_in("employee1")
+    admin = sign_in("admin1")
+    other_admin = sign_in("other_admin")
+    threads = "/api/external/threads"
+
+    existing = sender.post(threads, headers=csrf(sender), json={"address": "employee1@one.test"}).json()
+    assert peer.patch(f"{threads}/{existing['id']}", headers=csrf(peer), json={"decision": "accepted"}).status_code == 200
+    assert sender.post(threads, headers=csrf(sender), json={
+        "address": "colleague@one.test", "introduction": "x" * 201,
+    }).status_code == 422
+    request = sender.post(threads, headers=csrf(sender), json={
+        "address": "colleague@one.test", "introduction": "  May I ask about the delivery schedule?  ",
+    })
+    assert request.status_code == 200
+    pending = request.json()
+    assert pending["introduction"] == "May I ask about the delivery schedule?"
+    assert recipient.get(threads).json()["threads"][0]["introduction"] == pending["introduction"]
+    assert all(thread["id"] != pending["id"] for thread in peer.get(threads).json()["threads"])
+    repeated = sender.post(threads, headers=csrf(sender), json={
+        "address": "colleague@one.test", "introduction": "Changed text",
+    })
+    assert repeated.json()["introduction"] == pending["introduction"]
+    thread = f"{threads}/{pending['id']}"
+    assert recipient.get(f"{thread}/messages").status_code == 403
+    assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "blocked"}).status_code == 422
+    report = f"{thread}/report"
+    assert recipient.post(report, json={"reason": "Unexpected request"}).status_code == 403
+    assert sender.post(report, headers=csrf(sender), json={"reason": "My own request"}).status_code == 403
+    assert peer.post(report, headers=csrf(peer), json={"reason": "Not my request"}).status_code == 404
+    for _ in range(2):
+        response = recipient.post(report, headers=csrf(recipient), json={"reason": "Unexpected request"})
+        assert response.status_code == 200
+        assert response.json()["status"] == "declined"
+    assert recipient.patch(thread, headers=csrf(recipient), json={"decision": "accepted"}).status_code == 409
+    assert sender.get(threads).json()["threads"][0]["status"] == "declined"
+
+    reports = admin.get("/api/external/reports").json()
+    assert len(reports) == 1
+    assert reports[0]["kind"] == "request"
+    assert reports[0]["body"] == pending["introduction"]
+    assert reports[0]["sender"] == "contact+desk@two.test"
+    assert other_admin.get("/api/external/reports").json() == []
+    block = f"/api/external/reports/{reports[0]['id']}/block-user"
+    assert other_admin.post(block, headers=csrf(other_admin)).status_code == 404
+    assert recipient.post(block, headers=csrf(recipient)).status_code == 403
+    assert admin.post(block, headers=csrf(admin)).status_code == 204
+    assert admin.get("/api/external/reports").json()[0]["user_blocked"] is True
+    assert sender.post(threads, headers=csrf(sender), json={"address": "manager1@one.test"}).status_code == 403
+    existing_messages = f"{threads}/{existing['id']}/messages"
+    for client in (sender, peer):
+        assert client.post(existing_messages, headers=csrf(client), json={"body": "Blocked"}).status_code == 403
+    allowed = other_admin.post(threads, headers=csrf(other_admin), json={"address": "manager1@one.test"})
+    assert allowed.status_code == 200
+    domain_block = f"/api/external/reports/{reports[0]['id']}/block"
+    assert admin.post(domain_block, headers=csrf(admin)).status_code == 204
+    assert other_admin.post(threads, headers=csrf(other_admin), json={"address": "outsider@one.test"}).status_code == 403
 
 
 def test_members_list_only_conversations_in_their_organisation(sign_in, world):
@@ -281,7 +482,7 @@ def test_admin_user_management_is_tenant_scoped_and_prevents_lockout(sign_in, wo
     created = admin.post(
         "/api/admin/users",
         json={
-            "username": "new.person",
+            "email": "new.person@one.test",
             "display_name": "New Person",
             "password": "a strong initial password",
             "role": "employee",
@@ -289,17 +490,17 @@ def test_admin_user_management_is_tenant_scoped_and_prevents_lockout(sign_in, wo
         headers=csrf(admin),
     )
     assert created.status_code == 201
-    assert created.json()["username"] == "new.person"
+    assert created.json()["email"] == "new.person@one.test"
     assert created.json()["is_active"] is True
-    created_user = database.scalar(select(User).where(User.username == "new.person"))
+    created_user = database.scalar(select(User).where(User.email == "new.person@one.test"))
     assert created_user is not None
     assert created_user.organisation_id == database.scalar(
         select(User.organisation_id).where(User.username == "admin1")
     )
     assert created_user.password_hash != "a strong initial password"
     assert employee.get("/api/admin/users").status_code == 403
-    other_usernames = {user["username"] for user in other_admin.get("/api/admin/users").json()["users"]}
-    assert "new.person" not in other_usernames
+    other_emails = {user["email"] for user in other_admin.get("/api/admin/users").json()["users"]}
+    assert "new.person@one.test" not in other_emails
 
     employee_id = database.scalar(select(User.id).where(User.username == "employee1"))
     escalation = employee.patch(

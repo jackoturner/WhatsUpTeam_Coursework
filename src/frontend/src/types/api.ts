@@ -17,6 +17,7 @@ export interface MessageAttachment {
   is_confidential: boolean;
   created_at: string;
   can_download: boolean;
+  can_unshare: boolean;
   preview_url: string;
   download_url: string | null;
 }
@@ -24,6 +25,7 @@ export interface MessageAttachment {
 export interface User {
   id: number;
   username: string;
+  email: string | null;
   display_name: string;
   role: Role;
   organisation: Organisation;
@@ -97,6 +99,7 @@ export interface AuditEvent {
 export interface ManagedUser {
   id: number;
   username: string;
+  email: string | null;
   display_name: string;
   role: Role;
   is_active: boolean;
@@ -125,6 +128,7 @@ export type WsChatEvent =
 export interface Contact {
   id: number;
   username: string;
+  email: string | null;
   display_name: string;
   role: Role;
   avatar_url: string | null;
@@ -154,10 +158,59 @@ export interface ChatMessage {
   attachments: MessageAttachment[];
 }
 
+export interface OrganisationRegistration {
+  organisationName: string;
+  displayName: string;
+  email: string;
+  password: string;
+}
+
+export type ExternalDecision = 'accepted' | 'declined' | 'cancelled' | 'revoked';
+export const EXTERNAL_INTRODUCTION_MAX_LENGTH = 200;
+export type ExternalPolicyMode = 'disabled' | 'trusted' | 'registered';
+
+export interface ExternalPolicy {
+  mode: ExternalPolicyMode;
+  trusted_domains: string[];
+  registered_domains: string[];
+}
+
+export interface ExternalThread {
+  id: number;
+  contact: string;
+  address: string | null;
+  status: 'pending' | 'blocked' | ExternalDecision;
+  incoming: boolean;
+  organisation: string | null;
+  introduction: string | null;
+  last_message: string | null;
+  last_message_at: string | null;
+}
+
+export interface ExternalMessage {
+  id: number;
+  body: string;
+  created_at: string;
+  is_mine: boolean;
+}
+
+export interface ExternalReport {
+  id: number;
+  kind: 'request' | 'message';
+  domain: string | null;
+  sender: string;
+  reporter: string;
+  reason: string;
+  body: string | null;
+  blocked: boolean;
+  user_blocked: boolean;
+}
+
 export interface WhatsUpApi {
   auth: {
+    register(payload: OrganisationRegistration): Promise<User>;
     me(): Promise<User>;
-    login(username: string, password: string): Promise<User>;
+    login(email: string, password: string): Promise<User>;
     logout(): Promise<void>;
     updateProfile(displayName: string): Promise<User>;
     changePassword(currentPassword: string, newPassword: string): Promise<void>;
@@ -170,7 +223,8 @@ export interface WhatsUpApi {
     listMessages(conversationId: number): Promise<ChatMessage[]>;
     send(conversationId: number, body: string): Promise<ChatMessage>;
     listAttachments(conversationId: number): Promise<MessageAttachment[]>;
-    uploadAttachment(conversationId: number, file: File, confidential: boolean): Promise<ChatMessage>;
+    uploadAttachment(conversationId: number, file: File, confidential: boolean, caption?: string): Promise<ChatMessage>;
+    unshareAttachment(conversationId: number, fileId: number): Promise<void>;
     reshareAttachment(
       sourceConversationId: number,
       fileId: number,
@@ -179,6 +233,20 @@ export interface WhatsUpApi {
   };
   contacts: {
     list(): Promise<Contact[]>;
+  };
+  external: {
+    inbox(): Promise<{ domain: string | null; threads: ExternalThread[] }>;
+    requestContact(address: string, introduction?: string): Promise<ExternalThread>;
+    decide(threadId: number, decision: ExternalDecision): Promise<ExternalThread>;
+    reportRequest(threadId: number, reason: string): Promise<ExternalThread>;
+    messages(threadId: number, beforeId?: number): Promise<ExternalMessage[]>;
+    send(threadId: number, body: string): Promise<ExternalMessage>;
+    report(threadId: number, messageId: number, reason: string): Promise<void>;
+    reports(beforeId?: number): Promise<ExternalReport[]>;
+    blockDomain(reportId: number): Promise<void>;
+    blockUser(reportId: number): Promise<void>;
+    policy(): Promise<ExternalPolicy>;
+    updatePolicy(mode: ExternalPolicyMode, trustedDomains: string[]): Promise<ExternalPolicy>;
   };
   groups: {
     list(): Promise<ChatGroup[]>;
@@ -196,8 +264,8 @@ export interface WhatsUpApi {
     updateReport(reportId: number, reviewStatus: MessageReport['review_status']): Promise<MessageReport>;
     listAuditEvents(options: { offset: number }): Promise<Page<AuditEvent>>;
     listUsers(): Promise<ManagedUser[]>;
-    createUser(input: { username: string; displayName: string; password: string; role: Role }): Promise<ManagedUser>;
-    updateUser(userId: number, input: { role: Role; isActive: boolean }): Promise<ManagedUser>;
+    createUser(input: { email: string; displayName: string; password: string; role: Role }): Promise<ManagedUser>;
+    updateUser(userId: number, input: { role: Role; isActive: boolean; email?: string }): Promise<ManagedUser>;
     updateOrganisation(name: string): Promise<OrganisationProfile>;
   };
 }

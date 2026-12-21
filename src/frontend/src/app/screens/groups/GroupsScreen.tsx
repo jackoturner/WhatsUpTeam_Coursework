@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import Button from '../../../components/Button';
+import Modal from '../../../components/Modal';
 import PageHeader from '../../../components/PageHeader';
 import TextField from '../../../components/TextField';
 import { useAuth } from '../../../features/auth/AuthContext';
@@ -22,6 +23,7 @@ export default function GroupsScreen() {
   const [contacts, setContacts] = useState<Load<Contact>>({ status: 'loading' });
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [groupName, setGroupName] = useState('');
+  const [creating, setCreating] = useState(false);
   const [createMemberIds, setCreateMemberIds] = useState<string[]>([]);
   const [addMemberIds, setAddMemberIds] = useState<string[]>([]);
   const [rename, setRename] = useState('');
@@ -84,6 +86,7 @@ export default function GroupsScreen() {
       setSelectedId(created.id);
       setGroupName('');
       setCreateMemberIds([]);
+      setCreating(false);
       setNotice('Group created.');
     } catch (error) {
       setProblem(handleError(error));
@@ -158,16 +161,21 @@ export default function GroupsScreen() {
     <div className={styles.page}>
       <PageHeader
         title="Groups"
-        description="Create and manage organisation groups. Group managers and IT admins can manage membership."
+        description="View your group conversations and their members."
         icon={<><circle cx="9" cy="8" r="2.5" /><circle cx="17" cy="9" r="2" /><path d="M3 19v-1a6 6 0 0 1 12 0v1zM16 15a5 5 0 0 1 5 5" /></>}
+        action={canCreate ? <Button onClick={() => { setProblem(null); setCreating(true); }}>Create group</Button> : undefined}
       />
 
-      {problem !== null && <p className={styles.notice} role="alert">{problem}</p>}
+      {!creating && problem !== null && <p className={styles.notice} role="alert">{problem}</p>}
       {notice !== null && <p className={styles.success} role="status">{notice}</p>}
 
-      {canCreate && (
-        <form className={styles.card} onSubmit={(event) => void createGroup(event)}>
-          <h3>Create a group</h3>
+      <Modal open={canCreate && creating} title="Create a group" onClose={() => {
+        if (busy) return;
+        setProblem(null);
+        setCreating(false);
+      }}>
+        <form onSubmit={(event) => void createGroup(event)}>
+          {problem !== null && <p className={styles.notice} role="alert">{problem}</p>}
           <TextField
             id={createId}
             label="Group name"
@@ -197,7 +205,7 @@ export default function GroupsScreen() {
             {busy ? 'Working…' : 'Create group'}
           </Button>
         </form>
-      )}
+      </Modal>
 
       <div className={styles.layout}>
         <section className={styles.card} aria-label="Your groups">
