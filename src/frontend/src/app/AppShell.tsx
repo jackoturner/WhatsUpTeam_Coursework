@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import mascot from '../assets/whatsup-teams-mascot.png';
 import Link from '../components/Link';
 import { useAuth } from '../features/auth/AuthContext';
+import { useChatActivity } from '../features/chat/ChatActivity';
+import { canOpenAdminRoute } from '../hooks/useRoute';
 import type { Route } from '../hooks/useRoute';
 import styles from './AppShell.module.css';
 
@@ -20,6 +22,11 @@ const TITLES: Record<Route['name'], string> = {
   admin_organisation: 'Organisation',
   login: 'Sign in',
   register: 'Register an organisation',
+  verify_organisation: 'Verify your work email',
+  activate_organisation: 'Set up your administrator account',
+  account_setup: 'Set your password',
+  account_recovery: 'Recover your account',
+  mfa_setup: 'Set up your authenticator',
   not_found: 'Page not found',
   forbidden: 'Access denied',
 };
@@ -50,14 +57,22 @@ function NavIcon({ path }: { path: string }) {
 
 export default function AppShell({ route, children }: { route: Route; children: ReactNode }) {
   const { state, logout } = useAuth();
+  const { unreadConversations, unreadExternal } = useChatActivity();
+  const unread = unreadConversations.size + unreadExternal.size;
+  const unreadLabel = unread === 1 ? '1 unread conversation' : `${unread} unread conversations`;
   const [menuCollapsed, setMenuCollapsed] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const accountRef = useRef<HTMLDetailsElement>(null);
   const user = state.status === 'authenticated' ? state.user : null;
-  const authForm = route.name === 'login' || route.name === 'register';
+  const authForm = [
+    'login', 'register', 'verify_organisation', 'activate_organisation', 'account_setup', 'account_recovery', 'mfa_setup',
+  ].includes(route.name);
 
   useEffect(() => {
-    document.title = `${TITLES[route.name]} · What's Up Teams`;
+    document.title = `${unread > 0 ? `(${unread}) ` : ''}${TITLES[route.name]} · What's Up Teams`;
+  }, [route.name, unread]);
+
+  useEffect(() => {
     mainRef.current?.focus();
     if (accountRef.current) accountRef.current.open = false;
   }, [route.name]);
@@ -80,24 +95,30 @@ export default function AppShell({ route, children }: { route: Route; children: 
   }
 
   const initials = user.display_name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
-  const isAdmin = user.role === 'org_admin';
+  const adminItems = ADMINISTRATION.filter((item) => canOpenAdminRoute(user.role, item.route));
   const renderNav = (items: readonly { route: Route['name']; to: string; icon: string }[]) => (
     <ul className={styles.navList}>
-      {items.map((item) => (
-        <li key={item.route}>
-          <Link to={item.to} className={styles.navLink} aria-label={TITLES[item.route]}
-            title={menuCollapsed ? TITLES[item.route] : undefined}
-            aria-current={route.name === item.route ? 'page' : undefined}>
-            <NavIcon path={item.icon} />
-            <span>{TITLES[item.route]}</span>
-          </Link>
-        </li>
-      ))}
+      {items.map((item) => {
+        const showUnread = item.route === 'chats' && unread > 0;
+        const label = showUnread ? `Messages, ${unreadLabel}` : TITLES[item.route];
+        return (
+          <li key={item.route}>
+            <Link to={item.to} className={styles.navLink} aria-label={label}
+              title={menuCollapsed ? label : undefined}
+              aria-current={route.name === item.route ? 'page' : undefined}>
+              <NavIcon path={item.icon} />
+              <span>{TITLES[item.route]}</span>
+              {showUnread && <span className={styles.unreadBadge} aria-hidden="true">{unread}</span>}
+            </Link>
+          </li>
+        );
+      })}
     </ul>
   );
   return (
     <div className={`${styles.shell} ${menuCollapsed ? styles.menuCollapsed : ''}`}>
       <a className={styles.skip} href="#main">Skip to content</a>
+      <div className="visually-hidden" role="status">{unread > 0 ? unreadLabel : ''}</div>
       <Link to="/chats" className={styles.brand} aria-label="What's Up Teams">
         <img src={mascot} alt="" />
         <span>What&apos;s Up Teams</span>
@@ -129,10 +150,10 @@ export default function AppShell({ route, children }: { route: Route; children: 
         <nav className={styles.navigation} aria-label="Workspace navigation">
           <p className={styles.navSectionLabel}>Workspace</p>
           {renderNav(WORKSPACE)}
-          {isAdmin && (
+          {adminItems.length > 0 && (
             <>
               <p className={styles.navSectionLabel}>Administration</p>
-              {renderNav(ADMINISTRATION)}
+              {renderNav(adminItems)}
             </>
           )}
         </nav>

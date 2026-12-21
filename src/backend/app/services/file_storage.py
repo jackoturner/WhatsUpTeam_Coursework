@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.models.conversation import Conversation
 from app.models.message import Message
+from app.models.organisation import Organisation
 from app.models.stored_file import StoredFile
 from app.models.user import User
 from app.services.access import require_conversation_member
@@ -147,6 +148,24 @@ def list_attachments(db: Session, user: User, conversation_id: int) -> list[Stor
     ]
 
 
+def _attachment_policy(db: Session, organisation_id: int) -> bool:
+    return bool(db.scalar(
+        select(Organisation.require_confidential_attachments)
+        .where(Organisation.id == organisation_id)
+        .with_for_update(read=True)
+    ))
+
+
+def _classification_details(
+    requested: bool, required: bool, conversation_id: int, *, default_rule: str = "uploader_classification"
+) -> str:
+    rule = "organisation_required" if required else default_rule
+    return (
+        f"Conversation {conversation_id}; requested confidential={requested}; "
+        f"effective confidential={requested or required}; policy={rule}."
+    )
+
+
 def store_attachment(
     db: Session,
     user: User,
@@ -165,6 +184,7 @@ def store_attachment(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The file is too large.")
     safe_name = _safe_filename(filename)
     content_type = _detect_content(safe_name, content)
+    required = _attachment_policy(db, user.organisation_id)
     storage_key = uuid.uuid4().hex
     path = _write_file(storage_key, content)
     created_at = int(time.time())
@@ -186,17 +206,20 @@ def store_attachment(
             original_filename=safe_name,
             content_type=content_type,
             size_bytes=len(content),
-            is_confidential=confidential,
+            is_confidential=confidential or required,
             created_at=created_at,
         )
         db.add(stored_file)
+        db.flush()
         record_event(
             db,
             event_type="attachment_uploaded",
             organisation_id=user.organisation_id,
             actor_user_id=user.id,
             source_ip=source_ip,
-            details=f"Attachment uploaded to conversation {conversation.id} ({len(content)} bytes).",
+            details=_classification_details(confidential, required, conversation.id),
+            target_type="attachment", target_id=stored_file.id,
+            reason_code="policy_enforced" if required and not confidential else "classification_accepted",
         )
         db.commit()
     except Exception:
@@ -245,6 +268,7 @@ def unshare_attachment(
         db, event_type="attachment_unshared", organisation_id=user.organisation_id,
         actor_user_id=user.id, source_ip=source_ip,
         details=f"Attachment {file_id} removed from conversation {conversation_id}.",
+        target_type="attachment", target_id=file_id,
     )
     db.commit()
     try:
@@ -293,6 +317,7 @@ def reshare_attachment(
             detail="Choose a different conversation for internal sharing.",
         )
     source_file = _conversation_attachment(db, user, source.id, file_id, lock=True)
+    required = _attachment_policy(db, user.organisation_id)
 
     content = safe_file_path(source_file.storage_key).read_bytes()
     storage_key = uuid.uuid4().hex
@@ -316,17 +341,23 @@ def reshare_attachment(
             original_filename=source_file.original_filename,
             content_type=source_file.content_type,
             size_bytes=source_file.size_bytes,
-            is_confidential=source_file.is_confidential,
+            is_confidential=source_file.is_confidential or required,
             created_at=created_at,
         )
         db.add(shared_file)
+        db.flush()
         record_event(
             db,
             event_type="attachment_reshared",
             organisation_id=user.organisation_id,
             actor_user_id=user.id,
             source_ip=source_ip,
-            details=f"Attachment {source_file.id} shared from conversation {source.id} to {target.id}.",
+            details=(
+                f"From attachment {source_file.id} in conversation {source.id}. "
+                + _classification_details(source_file.is_confidential, required, target.id, default_rule="source_classification")
+            ),
+            target_type="attachment", target_id=shared_file.id,
+            reason_code="policy_enforced" if required and not source_file.is_confidential else "classification_preserved",
         )
         db.commit()
         db.refresh(message)

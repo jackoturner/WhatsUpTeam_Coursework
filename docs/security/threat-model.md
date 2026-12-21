@@ -1,6 +1,12 @@
 # Threat Model: What's Up Teams
 
 Status: draft for coursework review. Based on the code on branch `login_branch` (commit `823a39b`).
+
+The current workspace controls scope group management to assignments and
+reserve reported evidence and audit records for security reviewers. Every
+account requires authenticator verification, and live chat delivery checks the
+verified session as well as the account and membership. Deployment configuration
+sets report and audit retention periods and controls the purge schedule.
 Method: PASTA for the process (business and technical scope, decomposition, threat analysis,
 vulnerability analysis, attack modelling, risk and impact), STRIDE to enumerate threats per
 component, and DREAD to rank the threats that matter most.
@@ -15,7 +21,7 @@ reproduced; per repository rule 12, security tests must only run in an authorise
 
 - Employees chat with colleagues inside one organisation (direct and group conversations).
 - Employees report messages that look wrong (for example, data leaving the company).
-- An organisation administrator reviews reports and security-relevant audit events.
+- A security reviewer reviews reports and security-relevant audit events.
 - Protect confidentiality of internal messages, identity of users, and the integrity of audit records.
 
 Assets, in priority order:
@@ -53,7 +59,7 @@ Data flows that matter:
 1. Login: browser → `POST /api/auth/login` (CSRF, rate limited) → session cookie (`HttpOnly`, hashed token in `auth_sessions`).
 2. Chat: browser → `GET/POST /api/conversations/{id}/messages` (session + membership check).
 3. Report: browser → `GET /api/messages/{id}` then `POST /api/messages/{id}/reports` (session, membership, CSRF) → `message_reports` + `audit_events`.
-4. Admin: browser → `GET /api/admin/reports`, `GET /api/admin/audit-events` (session + `org_admin` + same organisation).
+4. Review: browser → `GET /api/admin/reports`, `GET /api/admin/audit-events` (session + `security_reviewer` + same organisation).
 
 Current screens: Chats (working), Reporting (working), Audit (working, but see T10), Login (working).
 Placeholders with no behaviour yet: Contacts, Groups, Settings ("Page content will appear here."). The threats below for those screens are future work.
@@ -106,7 +112,8 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 |--------|--------|-----------------|--------|
 | S | Sending as another user | Author taken from the session, not the body | ✔ |
 | T | Editing or deleting messages | No edit or delete endpoints | ✔ |
-| I | Reading another conversation (IDOR) | `_member_conversation` checks membership and organisation; non-members get 404 | ✔ |
+| I | Reading another conversation (IDOR) | `require_conversation_member` checks membership and organisation for history and attachments. Live delivery uses current members. | ✔ |
+| E, I | Using group management privileges to grant access to private chat | A different current group member must approve additions to existing groups. Requests and decisions are audited. | ✔ |
 | I | Learning which message IDs exist | Non-members receive the same 404 as missing items | ✔ |
 | I | Sensitive data sent to outsiders | Nothing blocks or flags it at send time; detection only appears in the reporting screen (`detected_domain`) | ✘ (T1) |
 | D | Message flooding or report spam | No rate limit on send or report; report is unique per user per message | ◐ (T6) |

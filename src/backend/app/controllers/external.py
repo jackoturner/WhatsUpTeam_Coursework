@@ -61,7 +61,7 @@ def report(thread_id: int, message_id: int, payload: ExternalReportRequest, requ
 
 @router.get("/reports", response_model=list[ExternalReportView])
 def reports(request: Request, db: Database, before_id: Before = None) -> list[ExternalReportView]:
-    return external.reports(db, current_user(db, request), before_id)
+    return external.reports(db, current_user(db, request), before_id, client_ip(request))
 
 
 @router.post("/reports/{report_id}/block", status_code=204, dependencies=[Depends(verify_csrf)])

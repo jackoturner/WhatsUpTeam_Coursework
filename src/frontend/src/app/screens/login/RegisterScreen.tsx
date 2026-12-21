@@ -4,38 +4,31 @@ import Button from '../../../components/Button';
 import Link from '../../../components/Link';
 import Notice from '../../../components/Notice';
 import TextField from '../../../components/TextField';
-import { useAuth } from '../../../features/auth/AuthContext';
 import { useApi } from '../../../hooks/useApi';
-import { navigate } from '../../../hooks/useRoute';
 import { errorMessage } from '../../../services/apiError';
 import AuthLayout from './AuthLayout';
 import styles from './LoginScreen.module.css';
 
 export default function RegisterScreen() {
   const api = useApi();
-  const { updateUser } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [submitted, setSubmitted] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const password = String(form.get('password') ?? '');
-    if (password !== form.get('passwordConfirmation')) {
-      setError('The passwords do not match.');
-      return;
-    }
     setSubmitting(true);
     setError(null);
     try {
-      const user = await api.auth.register({
+      await api.auth.register({
         organisationName: String(form.get('organisationName') ?? '').trim(),
-        displayName: String(form.get('displayName') ?? '').trim(),
         email: String(form.get('email') ?? '').trim(),
-        password,
+        businessAddress: String(form.get('businessAddress') ?? '').trim(),
+        registryJurisdiction: String(form.get('registryJurisdiction') ?? '').trim(),
+        registryNumber: String(form.get('registryNumber') ?? '').trim(),
       });
-      updateUser(user);
-      navigate('/admin/users', { replace: true });
+      setSubmitted(true);
     } catch (problem) {
       setError(errorMessage(problem));
     } finally {
@@ -46,18 +39,21 @@ export default function RegisterScreen() {
   return (
     <AuthLayout>
       <h1 id="auth-title">Register an organisation</h1>
-      <p className={styles.formSubtitle}>Create a workspace and its first organisation administrator. You can assign more administrators in User Management.</p>
+      <p className={styles.formSubtitle}>Verify your work email and submit your business for review. After approval you can set up the first administrator account.</p>
       {error && <Notice tone="error">{error}</Notice>}
-      <form onSubmit={(event) => void submit(event)} aria-label="Register an organisation">
+      {submitted ? (
+        <Notice tone="success">If your application can proceed, look for the verification link in your work inbox.</Notice>
+      ) : <form onSubmit={(event) => void submit(event)} aria-label="Register an organisation">
         <TextField label="Organisation name" name="organisationName" autoComplete="organization" maxLength={100} required />
-        <TextField label="Administrator name" name="displayName" autoComplete="name" maxLength={100} required />
-        <TextField label="Administrator email" name="email" type="email" autoComplete="username" maxLength={254} required />
-        <TextField label="Password" name="password" type="password" autoComplete="new-password" minLength={12} maxLength={128} hint="At least 12 characters." required />
-        <TextField label="Confirm password" name="passwordConfirmation" type="password" autoComplete="new-password" minLength={12} maxLength={128} required />
+        <TextField label="Work email address" name="email" type="email" autoComplete="email" maxLength={254} required />
+        <TextField label="Registered business address" name="businessAddress" autoComplete="street-address" maxLength={255} required />
+        <TextField label="Business registry and jurisdiction" name="registryJurisdiction" maxLength={100}
+          hint="For example, Companies House, United Kingdom." required />
+        <TextField label="Business registration number" name="registryNumber" maxLength={80} required />
         <Button className={styles.submit} type="submit" disabled={submitting}>
-          {submitting ? 'Creating organisation…' : 'Create organisation'}
+          {submitting ? 'Submitting…' : 'Submit application'}
         </Button>
-      </form>
+      </form>}
       <p className={styles.authSwitch}>Already have an account? <Link to="/login">Sign in</Link></p>
     </AuthLayout>
   );

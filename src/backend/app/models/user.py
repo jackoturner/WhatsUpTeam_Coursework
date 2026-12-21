@@ -10,7 +10,7 @@ class User(Base):
     __table_args__ = (
         UniqueConstraint("email", name="uq_users_email"),
         CheckConstraint(
-            "role IN ('employee', 'group_manager', 'org_admin')",
+            "role IN ('employee', 'group_manager', 'user_admin', 'security_reviewer', 'org_admin')",
             name="ck_users_role",
         ),
     )
@@ -26,5 +26,6 @@ class User(Base):
     )
     avatar_url: Mapped[str | None] = mapped_column(String(512))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_invited: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     organisation: Mapped[Organisation] = relationship()

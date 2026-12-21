@@ -1,18 +1,15 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import Button from '../../../components/Button';
+import Link from '../../../components/Link';
 import Notice from '../../../components/Notice';
 import PageHeader from '../../../components/PageHeader';
 import TextField from '../../../components/TextField';
 import { useAuth } from '../../../features/auth/AuthContext';
 import { useApi } from '../../../hooks/useApi';
 import { navigate } from '../../../hooks/useRoute';
+import { ROLE_LABELS } from '../../../types/api';
 import styles from './SettingsScreen.module.css';
-
-function roleLabel(role: string): string {
-  if (role === 'org_admin') return 'IT Admin';
-  return role === 'group_manager' ? 'Group Manager' : 'Employee';
-}
 
 export default function SettingsScreen() {
   const api = useApi();
@@ -110,6 +107,14 @@ export default function SettingsScreen() {
       {problem !== null && <Notice tone="error">{problem}</Notice>}
       {notice !== null && <Notice tone="success">{notice}</Notice>}
 
+      {(currentUser.role === 'org_admin' || currentUser.role === 'user_admin') && (
+        <section className={styles.card} aria-labelledby="user-management-heading">
+          <h3 id="user-management-heading">Organisation administration</h3>
+          <p className={styles.muted}>Invite employees or manage account access.</p>
+          <Link to="/admin/users">Go to user management</Link>
+        </section>
+      )}
+
       <section className={styles.card} aria-labelledby="profile-heading">
         <h3 id="profile-heading">Profile</h3>
         <div className={styles.avatarControls}>
@@ -117,7 +122,7 @@ export default function SettingsScreen() {
             <img className={styles.profileAvatar} src={currentUser.avatar_url} alt={`${currentUser.display_name} profile`} />
           )}
           <label>
-            Profile photo (PNG, JPEG or WebP; up to 2 MB)
+            Profile photo (PNG, JPEG or WebP; up to 2 MiB)
             <input
               type="file"
               accept=".png,.jpg,.jpeg,.webp"
@@ -137,7 +142,7 @@ export default function SettingsScreen() {
         <dl className={styles.identity}>
           <div><dt>Email address</dt><dd>{currentUser.email ?? "Email not assigned"}</dd></div>
           <div><dt>Organisation</dt><dd>{currentUser.organisation.name}</dd></div>
-          <div><dt>Role</dt><dd>{roleLabel(currentUser.role)}</dd></div>
+          <div><dt>Role</dt><dd>{ROLE_LABELS[currentUser.role]}</dd></div>
         </dl>
         <form onSubmit={(event) => void saveProfile(event)}>
           <TextField
@@ -152,6 +157,11 @@ export default function SettingsScreen() {
             Save profile
           </Button>
         </form>
+      </section>
+
+      <section className={styles.card} aria-labelledby="authenticator-heading">
+        <h3 id="authenticator-heading">Authenticator</h3>
+        <p className={styles.muted}>Your authenticator is enrolled. Contact your system administrator if you lose access to it.</p>
       </section>
 
       <section className={styles.card} aria-labelledby="password-heading">

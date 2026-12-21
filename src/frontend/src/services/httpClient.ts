@@ -1,4 +1,4 @@
-import { ApiError } from './apiError';
+import { ApiError, FILE_SIZE_ERROR } from './apiError';
 import { isRecord } from '../utils/guards';
 
 const TIMEOUT_MS = 10_000;
@@ -59,8 +59,6 @@ function errorForStatus(status: number, detail: string | null): ApiError {
       return new ApiError('not_found');
     case 409:
       return new ApiError('conflict', safeDetail);
-    case 413:
-      return new ApiError('validation', 'The file is too large.');
     case 415:
       return new ApiError('validation', 'This file type is not allowed.');
     case 429:
@@ -114,6 +112,9 @@ export async function request(
     throw new ApiError('network');
   }
 
+  if (response.status === 413) {
+    throw new ApiError('validation', FILE_SIZE_ERROR);
+  }
   if (!response.ok) {
     throw errorForStatus(response.status, await readDetail(response));
   }

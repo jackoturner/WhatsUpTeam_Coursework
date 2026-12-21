@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from '../features/auth/AuthContext';
+import { ChatActivityProvider } from '../features/chat/ChatActivity';
 import { ApiContext } from '../hooks/useApi';
-import { navigate, useLocation } from '../hooks/useRoute';
+import { canOpenAdminRoute, navigate, useLocation } from '../hooks/useRoute';
 import type { Route } from '../hooks/useRoute';
+import { protectedViewerHost } from '../services/protectedPreview';
 import type { WhatsUpApi } from '../types/api';
 import AppShell from './AppShell';
 import AccessDeniedScreen from './screens/access-denied/AccessDeniedScreen';
@@ -16,12 +18,18 @@ import FilesScreen from './screens/files/FilesScreen';
 import GroupsScreen from './screens/groups/GroupsScreen';
 import LoginScreen from './screens/login/LoginScreen';
 import RegisterScreen from './screens/login/RegisterScreen';
+import OrganisationLinkScreen from './screens/login/OrganisationLinkScreen';
+import AccountLinkScreen from './screens/login/AccountLinkScreen';
+import RecoveryScreen from './screens/login/RecoveryScreen';
+import MfaSetupScreen from './screens/login/MfaSetupScreen';
 import NotFoundScreen from './screens/notfound/NotFoundScreen';
 import ReportingScreen from './screens/reporting/ReportingScreen';
 import SettingsScreen from './screens/settings/SettingsScreen';
 
 // Every route missing from this list needs a session, so new screens are protected by default.
-const PUBLIC_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'register', 'not_found', 'forbidden']);
+const PUBLIC_ROUTES: ReadonlySet<Route['name']> = new Set([
+  'login', 'register', 'verify_organisation', 'activate_organisation', 'account_setup', 'account_recovery', 'not_found', 'forbidden',
+]);
 const GUEST_ONLY_ROUTES: ReadonlySet<Route['name']> = new Set(['login', 'register']);
 const ADMIN_ROUTES: ReadonlySet<Route['name']> = new Set([
   'audit',
@@ -43,6 +51,16 @@ function Screen({ route, search }: { route: Route; search: URLSearchParams }) {
       return <LoginScreen search={search} />;
     case 'register':
       return <RegisterScreen />;
+    case 'verify_organisation':
+      return <OrganisationLinkScreen key="verify" activate={false} />;
+    case 'activate_organisation':
+      return <OrganisationLinkScreen key="activate" activate />;
+    case 'account_setup':
+      return <AccountLinkScreen />;
+    case 'account_recovery':
+      return <RecoveryScreen />;
+    case 'mfa_setup':
+      return <MfaSetupScreen />;
     case 'forbidden':
       return <AccessDeniedScreen />;
     case 'not_found':
@@ -79,19 +97,30 @@ function Screen({ route, search }: { route: Route; search: URLSearchParams }) {
 function Router() {
   const { route, search } = useLocation();
   const { state } = useAuth();
+  const workspaceReady = state.status === 'authenticated' && !state.user.mfa_setup_required;
+
+  useEffect(() => {
+    if (workspaceReady) protectedViewerHost()?.postMessage({ type: 'workspace-ready' });
+  }, [workspaceReady]);
 
   if (state.status === 'loading') {
     return <p aria-busy="true">Loading WhatsUpTeam…</p>;
   }
 
   const signedIn = state.status === 'authenticated';
+  if (signedIn && state.user.mfa_setup_required && route.name !== 'mfa_setup') {
+    return <Redirect to="/account/authenticator" />;
+  }
+  if (signedIn && !state.user.mfa_setup_required && route.name === 'mfa_setup') {
+    return <Redirect to="/settings" />;
+  }
   if (signedIn && GUEST_ONLY_ROUTES.has(route.name)) {
     return <Redirect to="/chats" />;
   }
   if (
     state.status === 'authenticated'
     && ADMIN_ROUTES.has(route.name)
-    && state.user.role !== 'org_admin'
+    && !canOpenAdminRoute(state.user.role, route.name)
   ) {
     return <Redirect to="/403" />;
   }
@@ -100,9 +129,11 @@ function Router() {
   }
 
   return (
-    <AppShell route={route}>
-      <Screen route={route} search={search} />
-    </AppShell>
+    <ChatActivityProvider key={signedIn ? state.user.id : 'guest'} enabled={signedIn && !state.user.mfa_setup_required}>
+      <AppShell route={route}>
+        <Screen route={route} search={search} />
+      </AppShell>
+    </ChatActivityProvider>
   );
 }
 

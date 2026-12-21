@@ -28,6 +28,28 @@
   border-top: 1px solid #34485e;
 }
 
+.navLink .unreadBadge {
+  min-width: 1.25rem;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary-active);
+  background: var(--color-blue-subtle);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.menuCollapsed .navLink:has(.unreadBadge) {
+  position: relative;
+}
+
+.menuCollapsed .navLink .unreadBadge {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: block;
+}
+
 .brand {
   display: flex;
   grid-area: brand;

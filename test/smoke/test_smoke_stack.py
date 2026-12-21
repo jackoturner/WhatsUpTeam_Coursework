@@ -57,6 +57,15 @@ def test_unauthenticated_auth_endpoint_rejects_access(http, live_url):
     assert response.status_code == 401
 
 
+def test_proxy_allows_ten_mib_and_rejects_larger_bodies(http, live_url):
+    # This endpoint accepts GET only. A 405 means nginx passed the request to FastAPI.
+    url = f"{live_url}/api/auth/csrf"
+    payload = b"x" * (10 * 1024 * 1024)
+
+    assert http.post(url, content=payload).status_code == 405
+    assert http.post(url, content=payload + b"x").status_code == 413
+
+
 def test_configured_baseline_headers_are_still_present(http, live_url):
     # Regression guard on the nginx configuration; the full header audit stays a
     # human-executed assessment step.

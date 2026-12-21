@@ -5,7 +5,7 @@ import PageHeader from '../../../components/PageHeader';
 import { useAuth } from '../../../features/auth/AuthContext';
 import { useApi } from '../../../hooks/useApi';
 import { navigate, useLocation } from '../../../hooks/useRoute';
-import type { AuditEvent, MessageReport } from '../../../types/api';
+import type { AuditEvent, AuditOutcome, MessageReport } from '../../../types/api';
 import { formatDateTime } from '../../../utils/format';
 import ExternalAccessPanel from '../external/ExternalAccessPanel';
 import ExternalReportsPanel from '../external/ExternalReportsPanel';
@@ -109,6 +109,7 @@ function AuditTable({ events }: { events: AuditEvent[] }) {
         <tr>
           <th scope="col">Time</th>
           <th scope="col">Event</th>
+          <th scope="col">Outcome</th>
           <th scope="col">Actor</th>
           <th scope="col">Source IP</th>
           <th scope="col">Details</th>
@@ -119,9 +120,15 @@ function AuditTable({ events }: { events: AuditEvent[] }) {
           <tr key={event.id} data-testid="audit-event">
             <td className={styles.nowrap}>{formatDateTime(event.timestamp)}</td>
             <td>{event.event_type}</td>
+            <td>{event.outcome}</td>
             <td>{event.actor_username ?? '—'}</td>
             <td>{event.source_ip}</td>
-            <td>{event.details}</td>
+            <td>
+              {event.details}
+              {event.reason_code !== null && <div className={styles.muted}>{event.reason_code}</div>}
+              {event.target_type !== null && <div className={styles.muted}>{event.target_type} {event.target_id}</div>}
+              {event.request_id !== null && <small className={styles.muted}>Request {event.request_id}</small>}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -131,16 +138,19 @@ function AuditTable({ events }: { events: AuditEvent[] }) {
 
 export default function AuditScreen() {
   const api = useApi();
-  const { handleError } = useAuth();
+  const { handleError, state } = useAuth();
   const { search } = useLocation();
   const requestedTab = search.get('tab');
-  const tab: Tab = requestedTab === 'audit' || requestedTab === 'external' || requestedTab === 'access' ? requestedTab : 'reports';
+  const isReviewer = state.status === 'authenticated' && state.user.role === 'security_reviewer';
+  const allowedTabs = TABS.filter((item) => isReviewer ? item.id !== 'access' : item.id === 'access');
+  const tab = allowedTabs.find((item) => item.id === requestedTab)?.id ?? (isReviewer ? 'reports' : 'access');
   const [reports, setReports] = useState<Load<MessageReport>>({ status: 'loading' });
   const [events, setEvents] = useState<Load<AuditEvent>>({ status: 'loading' });
   const [selectedReport, setSelectedReport] = useState<MessageReport | null>(null);
   const [query, setQuery] = useState('');
   const [offset, setOffset] = useState(0);
   const [reportStatus, setReportStatus] = useState('all');
+  const [auditOutcome, setAuditOutcome] = useState<AuditOutcome | 'all'>('all');
   const [busyReportId, setBusyReportId] = useState<number | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const panelId = useId();
@@ -158,17 +168,17 @@ export default function AuditScreen() {
   const loadEvents = useCallback(async () => {
     setEvents({ status: 'loading' });
     try {
-      const page = await api.admin.listAuditEvents({ offset });
+      const page = await api.admin.listAuditEvents({ offset, outcome: auditOutcome === 'all' ? undefined : auditOutcome });
       setEvents({ status: 'ready', items: page.items, total: page.total });
     } catch (error) {
       setEvents({ status: 'error', text: handleError(error) });
     }
-  }, [api, handleError, offset]);
+  }, [api, handleError, offset, auditOutcome]);
 
   useEffect(() => {
-    void loadReports();
-    void loadEvents();
-  }, [loadReports, loadEvents]);
+    if (tab === 'reports') void loadReports();
+    if (tab === 'audit') void loadEvents();
+  }, [tab, loadReports, loadEvents]);
 
   function refresh() {
     if (tab === 'reports') void loadReports();
@@ -197,14 +207,14 @@ export default function AuditScreen() {
   return (
     <div className={styles.page}>
       <PageHeader
-        title="Security audit"
-        description="Review organisation audit events and submitted message reports."
+        title={isReviewer ? 'Security audit' : 'External access'}
+        description={isReviewer ? 'Review organisation audit events and submitted message reports.' : 'Set the external messaging policy for your organisation.'}
         icon={<path d="M12 3 20 6v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6zM9 12l2 2 4-4" />}
       />
 
       <div className={styles.card}>
         <div role="tablist" aria-label="Security views" className={styles.tabs}>
-          {TABS.map((item) => (
+          {allowedTabs.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -255,6 +265,20 @@ export default function AuditScreen() {
                     </select>
                   </label>
                 )}
+                {tab === 'audit' && (
+                  <label>
+                    <span className="visually-hidden">Filter audit outcome</span>
+                    <select value={auditOutcome} onChange={(event) => {
+                      setAuditOutcome(event.target.value as AuditOutcome | 'all');
+                      setOffset(0);
+                    }}>
+                      <option value="all">All outcomes</option>
+                      <option value="success">Success</option>
+                      <option value="denied">Denied</option>
+                      <option value="failed">Failed</option>
+                    </select>
+                  </label>
+                )}
                 <Button variant="ghost" onClick={refresh}>
                   Refresh
                 </Button>
@@ -276,7 +300,10 @@ export default function AuditScreen() {
                   {(items) => (
                     <AuditTable
                       events={items.filter((event) =>
-                        matchesQuery(query, [event.event_type, event.actor_username, event.source_ip, event.details]),
+                        matchesQuery(query, [
+                          event.event_type, event.actor_username, event.source_ip, event.details,
+                          event.outcome, event.reason_code, event.request_id,
+                        ]),
                       )}
                     />
                   )}

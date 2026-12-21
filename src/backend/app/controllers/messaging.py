@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -14,7 +14,9 @@ from app.views.messaging import (
     ConversationView,
     CreateGroupRequest,
     GroupList,
+    GroupManagerRequest,
     GroupMembersRequest,
+    GroupMembershipReviewRequest,
     GroupNameRequest,
     GroupView,
     MessageList,
@@ -53,9 +55,13 @@ def start_direct_conversation(
 
 
 @router.get("/groups", response_model=GroupList)
-def list_groups(request: Request, db: Annotated[Session, Depends(get_db)]) -> GroupList:
+def list_groups(
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    include_managed: bool = False,
+) -> GroupList:
     user = current_user(db, request)
-    return GroupList(groups=groups.list_groups(db, user))
+    return GroupList(groups=groups.list_groups(db, user, include_managed=include_managed))
 
 
 @router.post(
@@ -93,14 +99,32 @@ def rename_group(
     response_model=GroupView,
     dependencies=[Depends(verify_csrf)],
 )
-def add_group_members(
+def request_group_members(
     group_id: int,
     payload: GroupMembersRequest,
     request: Request,
     db: Annotated[Session, Depends(get_db)],
 ) -> GroupView:
     user = current_user(db, request)
-    return groups.add_group_members(db, user, group_id, payload.member_ids, client_ip(request))
+    return groups.request_group_members(db, user, group_id, payload.member_ids, client_ip(request))
+
+
+@router.patch(
+    "/groups/{group_id}/member-requests/{request_id}",
+    response_model=GroupView,
+    dependencies=[Depends(verify_csrf)],
+)
+def review_group_membership(
+    group_id: Annotated[int, Path(ge=1)],
+    request_id: Annotated[int, Path(ge=1)],
+    payload: GroupMembershipReviewRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> GroupView:
+    user = current_user(db, request)
+    return groups.review_group_membership(
+        db, user, group_id, request_id, payload.decision == "approve", client_ip(request)
+    )
 
 
 @router.delete(
@@ -116,6 +140,22 @@ def remove_group_member(
 ) -> GroupView:
     user = current_user(db, request)
     return groups.remove_group_member(db, user, group_id, member_id, client_ip(request))
+
+
+@router.put(
+    "/groups/{group_id}/managers/{manager_id}",
+    response_model=GroupView,
+    dependencies=[Depends(verify_csrf)],
+)
+def set_group_manager(
+    group_id: Annotated[int, Path(ge=1)],
+    manager_id: Annotated[int, Path(ge=1)],
+    payload: GroupManagerRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> GroupView:
+    user = current_user(db, request)
+    return groups.set_group_manager(db, user, group_id, manager_id, payload.assigned, client_ip(request))
 
 
 @router.get("/conversations/{conversation_id}/messages", response_model=MessageList)
@@ -148,10 +188,9 @@ async def send_message(
     message = messaging.send_message(db, user, conversation_id, payload.body)
     # The message is committed; push it to connected members in real time.
     await manager.broadcast_message_created(
-        conversation_id,
         message,
         sender_id=user.id,
-        member_ids=messaging.conversation_member_ids(db, conversation_id),
+        session_ids=messaging.conversation_session_ids(db, conversation_id),
     )
     return message
 

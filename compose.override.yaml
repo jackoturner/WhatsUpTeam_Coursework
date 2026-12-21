@@ -1,5 +1,7 @@
 services:
   backend:
+    environment:
+      SECURITY_RECORD_PURGE_ENABLED: "false"
     build:
       target: development
     command:
