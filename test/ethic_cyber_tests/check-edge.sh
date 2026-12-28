@@ -22,7 +22,7 @@ echo "== EH-01 / CY-01: which TCP ports answer from outside? (expected: 80 and 4
 nmap -sT -Pn -p- --min-rate 2000 -T4 -oN nmap-all-ports.txt "$target" > /dev/null
 grep -E "^[0-9]+/tcp|Not shown|filtered" nmap-all-ports.txt | tee nmap-summary.txt
 
-echo "== EH-01: service banners on 80 and 443 (expected: nginx, no version)"
+echo "== EH-01: service banners on 80 and 443 (expected: Server header HAL9000, no nginx version)"
 nmap -sT -Pn -sV -p 80,443 -oN nmap-services.txt "$target" > /dev/null
 grep -E "^[0-9]+/tcp" nmap-services.txt
 
