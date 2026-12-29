@@ -1,0 +1,95 @@
+# Pipeline 7 - fuzz testing and Nuclei scan
+name: Chat Fuzz + Nuclei (nightly)
+on:
+  schedule: [{ cron: "0 3 * * *" }]   # default branch only
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  # values needed so docker compose will start in GitHub Actions
+  MYSQL_DATABASE: whatsapp_ci
+  MYSQL_USER: whatsapp_ci
+  MYSQL_PASSWORD: ci-only-password
+  MYSQL_ROOT_PASSWORD: ci-only-root-password
+  SESSION_COOKIE_SECURE: "false"   # plain HTTP on localhost
+  FRONTEND_PORT: "3000"            # host port; 8080 is container-internal
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot stack and seed CI test users
+        env:
+          CHAT_TEST_PASSWORD: ${{ secrets.CHAT_TEST_PASSWORD }}
+        run: |
+          docker compose -f compose.yaml up -d --build
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:3000/api/auth/csrf >/dev/null && break || sleep 5
+          done
+          curl -fs http://localhost:3000/api/auth/csrf >/dev/null
+          python3 - <<'PY'
+          import base64, hashlib, os, pathlib, secrets
+          salt = secrets.token_bytes(16)
+          salt_text = base64.urlsafe_b64encode(salt).decode("ascii").rstrip("=")
+          digest = hashlib.pbkdf2_hmac("sha256", os.environ["CHAT_TEST_PASSWORD"].encode("utf-8"), salt, 600_000).hex()
+          hashed = f"pbkdf2_sha256$600000${salt_text}${digest}"
+          sql = pathlib.Path("scripts/ci-seed.sql").read_text()
+          pathlib.Path("/tmp/ci-seed.sql").write_text(sql.replace("__CHAT_TEST_PASSWORD_HASH__", hashed))
+          PY
+          DB_CID=$(docker compose -f compose.yaml ps -q | while read -r c; do
+            docker inspect -f '{{.Config.Image}} {{.Id}}' "$c"
+          done | awk '$1 ~ /mysql/ {print $2; exit}')
+          test -n "$DB_CID"
+          for i in $(seq 1 30); do
+            docker exec "$DB_CID" mysqladmin ping -h localhost \
+              -uroot -p"$MYSQL_ROOT_PASSWORD" --silent && break || sleep 2
+          done
+          docker exec -i "$DB_CID" mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
+            "$MYSQL_DATABASE" < /tmp/ci-seed.sql
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install schemathesis httpx
+      - name: Log in as a seeded CI user for authenticated fuzzing
+        env:
+          CHAT_TEST_PASSWORD: ${{ secrets.CHAT_TEST_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import httpx, os
+          client = httpx.Client(base_url="http://localhost:3000", timeout=10)
+          client.get("/api/auth/csrf")
+          response = client.post(
+              "/api/auth/login",
+              json={"username": "alice",
+                    "password": os.environ["CHAT_TEST_PASSWORD"]},
+              headers={"X-CSRF-Token": client.cookies.get("csrf_token")},
+          )
+          assert response.status_code == 200, response.text
+          cookie = "; ".join(f"{k}={v}" for k, v in client.cookies.items())
+          with open(os.environ["GITHUB_ENV"], "a") as env_file:
+              env_file.write(f"CHAT_COOKIE={cookie}\n")
+              env_file.write(
+                  f"CHAT_CSRF={client.cookies.get('csrf_token')}\n")
+          PY
+      - name: Fuzz chat, group and settings endpoints
+        run: >
+          st run http://localhost:3000/api/openapi.json
+          --include-path-regex '/api/(conversations|groups|contacts|messages|auth/me|auth/profile)'
+          --header "Cookie: $CHAT_COOKIE"
+          --header "X-CSRF-Token: $CHAT_CSRF"
+          --checks all --max-examples 200
+          --report junit --report-junit-path fuzz-results.xml
+      - name: Nuclei exposure scan of the running UI
+        run: >
+          docker run --rm --network host
+          projectdiscovery/nuclei:latest
+          -u http://localhost:3000
+          -severity medium,high,critical
+          -o nuclei-results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fuzz-nuclei-results
+          path: |
+            fuzz-results.xml
+            nuclei-results.txt
+      - if: always()
+        run: docker compose -f compose.yaml down -v
