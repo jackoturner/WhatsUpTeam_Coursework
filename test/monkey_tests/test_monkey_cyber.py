@@ -3,7 +3,7 @@
 SR-FILE-05, SR-CONF-07, SR-ERR-01: seeded and reproducible (MONKEY_SEEDS, MONKEY_STEPS).
 - Random uploads (random bytes, names, sizes) always get a clean 201/413/415/422, never a 5xx, and
   ClamAV still answers afterwards.
-- Random requests to the edge (methods, paths, headers) never get a 5xx or a version banner, and
+- Random requests to the edge (methods, paths, headers) never get a 5xx or the real server banner, and
   the firewall still blocks the internal port afterwards.
 The login route is left out on purpose: refused logins feed Fail2ban (SR-AUTH-08).
 """
@@ -79,7 +79,7 @@ def test_monkey_random_requests_never_break_the_edge(edge, edge_http, seed):
         response = edge_http.request(method, path, headers=headers, content=body)
         context = f"seed={seed} step={step} {method} {path} {headers}"
         assert response.status_code < 500, f"{response.status_code}\n{context}"
-        assert response.headers.get("server", "nginx") == "nginx", f"version banner leaked\n{context}"
+        assert response.headers.get("server") == "HAL9000", f"server banner leaked\n{context}"
         assert "Traceback" not in response.text, context
 
     assert can_connect(edge, 443)
