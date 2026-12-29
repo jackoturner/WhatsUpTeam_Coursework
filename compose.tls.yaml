@@ -1,0 +1,39 @@
+# HTTPS overlay. From the repository root:
+#   docker compose -f compose.yaml -f compose.tls.yaml up --build --detach --wait
+# It creates a self-signed certificate for localhost on first use. For a shared
+# deployment, set TLS_CERT_DIR to a directory holding a trusted tls.crt and tls.key.
+services:
+  tls-cert:
+    image: alpine/openssl:3.5.4
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        set -eu;
+        if [ -e /certs/tls.crt ] && [ -e /certs/tls.key ]; then exit 0; fi;
+        openssl req -x509 -newkey rsa:2048 -nodes -days 90
+        -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1
+        -keyout /certs/tls.key -out /certs/tls.crt;
+        chown 101:101 /certs/tls.key;
+        chmod 400 /certs/tls.key
+    volumes:
+      - ${TLS_CERT_DIR:-tls_certs}:/certs
+    network_mode: none
+    restart: "no"
+
+  backend:
+    environment:
+      SESSION_COOKIE_SECURE: "true"
+
+  frontend:
+    # Publish HTTPS only. Port 8080 stays internal for the health check.
+    ports: !override
+      - "127.0.0.1:${FRONTEND_TLS_PORT:-3443}:8443"
+    depends_on:
+      tls-cert:
+        condition: service_completed_successfully
+    volumes:
+      - ./infrastructure/tls/listen.conf:/etc/nginx/tls/listen.conf:ro
+      - ${TLS_CERT_DIR:-tls_certs}:/etc/nginx/certs:ro
+
+volumes:
+  tls_certs:

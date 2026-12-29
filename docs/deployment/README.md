@@ -10,8 +10,11 @@ Before deployment:
 - Do not enable the development `devtools` profile, sample-data seeder or
   phpMyAdmin.
 - Serve the app through a trusted TLS-terminating reverse proxy, redirect HTTP
-  to HTTPS, configure HSTS at the TLS edge, and set
-  `SESSION_COOKIE_SECURE=true`.
+  to HTTPS, and configure HSTS at the TLS edge. `compose.tls.yaml` provides
+  HTTPS and HSTS in the frontend container. Set `TLS_CERT_DIR` to a directory
+  with a trusted `tls.crt` and `tls.key`, readable by user ID 101.
+- Keep `SESSION_COOKIE_SECURE=true` and `API_DOCS_ENABLED=false`, the defaults
+  in the base Compose file.
 - Back up and restore MySQL and the attachment-storage volume together.
 - Add malware scanning before accepting untrusted files in production.
 - Use a shared rate-limit store when deploying multiple backend processes or

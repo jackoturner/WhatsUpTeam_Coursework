@@ -76,6 +76,16 @@ def test_configured_baseline_headers_are_still_present(http, live_url):
     assert headers.get("referrer-policy") == "strict-origin-when-cross-origin"
 
 
+@pytest.mark.parametrize("path", ["/", "/healthz", "/api/health", "/api/docs"])
+def test_server_header_does_not_name_the_product(http, live_url, path):
+    assert http.get(f"{live_url}{path}").headers.get("server") == "HAL9000"
+
+
+def test_api_documentation_is_not_published(http, live_url):
+    assert http.get(f"{live_url}/api/docs").status_code == 404
+    assert http.get(f"{live_url}/api/openapi.json").status_code == 404
+
+
 def test_application_boots_in_a_real_browser(page, live_url):
     page.goto(f"{live_url}/")
 

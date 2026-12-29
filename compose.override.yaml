@@ -2,6 +2,9 @@ services:
   backend:
     environment:
       SECURITY_RECORD_PURGE_ENABLED: "false"
+      # Local development uses plain HTTP and the interactive API documentation.
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      API_DOCS_ENABLED: ${API_DOCS_ENABLED:-true}
     build:
       target: development
     command:

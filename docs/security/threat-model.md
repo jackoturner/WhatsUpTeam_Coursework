@@ -81,11 +81,11 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 
 | STRIDE | Threat | Control in code | Status |
 |--------|--------|-----------------|--------|
-| S / T / I | Eavesdropping or tampering on the network | HTTP only (`listen 8080`); no TLS in Compose | ✘ (T8) |
+| S / T / I | Eavesdropping or tampering on the network | TLS 1.2/1.3 and HSTS with `compose.tls.yaml`; the default local stack stays on HTTP | ◐ (T8) |
 | I | Browser tracking or leakage of referrer | `Referrer-Policy: strict-origin-when-cross-origin` | ✔ |
 | I | Clickjacking | `frame-ancestors 'none'` on `/` only | ◐ |
 | T | MIME sniffing | `X-Content-Type-Options: nosniff` | ✔ |
-| I | API documentation exposed | `/api/docs` and `/api/openapi.json` enabled in all builds (`main.py`) | ✘ (T5) |
+| I | API documentation exposed | `/api/docs` and `/api/openapi.json` off unless `API_DOCS_ENABLED=true` (development only) | ✔ (T5) |
 | R | Client IP forged | nginx overwrites `X-Real-IP` with `$remote_addr` | ◐ (see T4) |
 | D | Unbounded request rate to the API | No `limit_req` in nginx | ✘ |
 
@@ -97,7 +97,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 | S | Account enumeration by timing | Dummy hash used when the user is unknown; same error message | ✔ |
 | S | Known default passwords | `bob` / `bobadmin` with password `password` seeded by `001_auth.sql` | ✘ (T3) |
 | S | Session hijacking | 256-bit random token, SHA-256 hash stored, 8 h expiry, `HttpOnly`, `SameSite=Lax` | ✔ |
-| S | Session hijacking over HTTP | `SESSION_COOKIE_SECURE` defaults to `false` in `compose.yaml` | ✘ (T7) |
+| S | Session hijacking over HTTP | `SESSION_COOKIE_SECURE` defaults to `true` in `compose.yaml`; only local development turns it off | ✔ (T7) |
 | T | CSRF on state-changing requests | Double-submit token on login, logout, send, report | ✔ |
 | R | Denying a login or logout | Successful and failed logins are not written to `audit_events` | ✘ (T2) |
 | I | Password hashes leaked | PBKDF2-SHA256, 600 000 iterations, per-user salt | ✔ |
@@ -145,7 +145,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 | STRIDE | Threat | Control in code | Status |
 |--------|--------|-----------------|--------|
 | E | Container runs as root | Backend and frontend runtime use non-root users | ✔ |
-| I | `SESSION_COOKIE_SECURE` off by default | `compose.yaml` default is `false` (T7) | ✘ |
+| I | `SESSION_COOKIE_SECURE` off by default | `compose.yaml` default is `true` (T7) | ✔ |
 | E | Development mode (`--reload`) shipped | `compose.override.yaml` only applies with `npm run dev` | ◐ |
 | — | Dependency vulnerabilities | Not checked in this review | not assessed |
 

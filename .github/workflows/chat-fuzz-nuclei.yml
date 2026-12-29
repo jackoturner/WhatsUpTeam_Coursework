@@ -11,6 +11,7 @@ env:
   MYSQL_PASSWORD: ci-only-password
   MYSQL_ROOT_PASSWORD: ci-only-root-password
   SESSION_COOKIE_SECURE: "false"   # plain HTTP on localhost
+  API_DOCS_ENABLED: "true"         # the fuzzer reads /api/openapi.json
   FRONTEND_PORT: "3000"            # host port; 8080 is container-internal
 jobs:
   fuzz:

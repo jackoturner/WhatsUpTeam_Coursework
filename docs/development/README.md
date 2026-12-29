@@ -45,6 +45,22 @@ To build the static runtime images without development source mounts:
 docker compose -f compose.yaml up --build --detach --wait
 ```
 
+Outside development, session cookies are `Secure` by default and the API
+documentation is off. If your browser does not keep `Secure` cookies on
+`http://localhost`, use the HTTPS stack below.
+
+To run the static images over HTTPS at
+[https://localhost:3443](https://localhost:3443):
+
+```sh
+docker compose -f compose.yaml -f compose.tls.yaml up --build --detach --wait
+```
+
+The first run creates a self-signed certificate, so the browser shows a warning.
+Set `FRONTEND_TLS_PORT` to use another port. The interactive API documentation at
+[http://localhost:3000/api/docs](http://localhost:3000/api/docs) is available
+with `npm run dev` only.
+
 ## Chat WebSocket
 
 After signing in, open DevTools, filter the Network panel to **WS**, and reload.

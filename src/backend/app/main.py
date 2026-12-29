@@ -40,11 +40,19 @@ async def lifespan(_: FastAPI):
                 await worker
 
 
+def api_docs_urls() -> dict[str, str | None]:
+    """Publish the API documentation only where it is explicitly enabled."""
+    enabled = os.environ.get("API_DOCS_ENABLED", "false").lower() == "true"
+    return {
+        "docs_url": "/api/docs" if enabled else None,
+        "openapi_url": "/api/openapi.json" if enabled else None,
+    }
+
+
 app = FastAPI(
     title="WhatsUpTeam API",
-    docs_url="/api/docs",
     redoc_url=None,
-    openapi_url="/api/openapi.json",
+    **api_docs_urls(),
     lifespan=lifespan,
 )
 app.add_middleware(SecurityAuditMiddleware)
