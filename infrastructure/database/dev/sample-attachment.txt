@@ -1,0 +1,1 @@
+Sample development-only attachment for testing downloads and confidential-file labels.

@@ -1,7 +1,16 @@
 services:
   backend:
+    environment:
+      SECURITY_RECORD_PURGE_ENABLED: "false"
     build:
       target: development
+    command:
+      - sh
+      - -c
+      - >-
+        python -m app.dev_database &&
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+        --reload --reload-dir /app/app --reload-delay 0.5
     volumes:
       - ./src/backend/app:/app/app:ro
 
