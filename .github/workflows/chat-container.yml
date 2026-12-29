@@ -34,7 +34,7 @@ jobs:
         run: docker build -t chat-${{ matrix.name }}:ci ${{ matrix.context }}
       # Trivy looks for known vulnerabilities in the image
       - name: Trivy image scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: chat-${{ matrix.name }}:ci
           severity: HIGH,CRITICAL
