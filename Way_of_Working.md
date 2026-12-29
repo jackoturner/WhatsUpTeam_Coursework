@@ -1,116 +1,89 @@
-# What's Up Teams | Way of Working — v2 (simplified)
+# WhatsUp Coursework | Proposed Way of Working
 
-- **Date:** 2026-11-04
-- **Status:** Proposed for group adoption (this PR) — already running in the author's personal workshop since 04 Nov 2026
-- **Replaces:** v1 proposal of 24 Oct 2026; the ADR folder is folded into §8
+**From:** Ambroise Petin (Cyber Security Top-up)
+**To:** The group
+**Date:** 24 October 2026
+**Status:** For discussion and agreement by the team
 
-## 1. What we are marked on
+---
+## 1. What we are actually marked on
+Quick recap of the briefing:
 
-| # | Artefact                                                                                                                         | Marks | Type       |
-|---|----------------------------------------------------------------------------------------------------------------------------------|-------|------------|
-| 1 | Scoping Document (app info, architecture, deployment evidence, recon)                                                            | 15    | Group      |
-| 2 | Threat Model (STRIDE/PASTA, attack surface, risk matrix, testing plan, risk register)                                            | 35    | Group      |
-| 3 | Basic Security Assessment Report (auth/session, API access, XSS, headers, TLS, OWASP Top 10, CVSS scores, evidence, remediation) | 35    | Group      |
-| 4 | Reflection (personal contribution + appraisal of the group)                                                                      | 15    | Individual |
+| # | Artefact | Marks | Type |
+|---|----------|-------|------|
+| 1 | Scoping Document (app info, architecture, deployment evidence, recon) | 15 | Group |
+| 2 | Threat Model (STRIDE/PASTA, attack surface, risk matrix, testing plan, risk register) | 35 | Group |
+| 3 | Basic Security Assessment Report (auth/session, API access, XSS, headers, TLS, OWASP Top 10, CVSS scores, evidence, remediation) | 35 | Group |
+| 4 | Reflection (personal contribution + appraisal of the group) | 15 | Individual |
+70 of the 100 marks sit on the **security analysis**, not on the app itseft. The app needs to be up and running locally, and be worth attacking. 
+## 2. The method
+I use for develop a story-based pipeline [1] adapted for a team of 6 person and this coursework.
 
-70 of the 100 marks sit on the **security analysis**, not on the app itself. The app needs to be up and running locally, and be worth attacking.
+To sum'up, I propose: 
 
-## 2. The method, simplified
+**Faming (once, together):** Product → User Stories → Stories Review → Architecture +
+Design System.
+**Per story (one story = one branch = one pull request):**
+`Research → Design → Plan → Execute → Review → Ship`, with two mechanical gates:
 
-Story-based pipeline adapted from killer-saas [1]. Six steps, two mechanical gates, no exceptions.
+- No execution without a validated plan: the plan must be marked `validated: yes`
+  before anyone writes code or runs a test.
+- No ship without review: a second pair of eyes marks `Ship allowed: yes`; only a
+  critical finding blocks the merge.
 
-**Per story:** `Research → Design → Plan → Execute → Review → Ship`, with the two gates kept verbatim:
+**Mapping to the marks:**
+| Method phase | Produces |
+|---|---|
+| PRD + scoping | Artefact 1 — Scoping Document |
+| Architecture | App design + deployment → attack surface analysis |
+| Stories (build) | The application itself |
+| Stories (assess) | Artefacts 2 & 3 — Threat Model, Assessment Report |
+| Review | CVSS scoring, findings write-up, QA of evidence |
+## 3. Proposed stories:  build phase, then assessment phase
+Full detail (owners, complexity, dependencies, status) lives in `04. Stories/stories.md`.
 
-- No execution without a validated plan: the plan must be marked `validated: yes` before anyone writes code or runs a test.
-- No ship without review: a second pair of eyes marks `Ship allowed: yes`; only a critical finding blocks the merge.
+**Build : one story per member (B1–B6):** skeleton & auth · channels & messaging ·
+profiles & avatar upload · Docker/nginx/TLS deployment · design system & docs
+infrastructure · PRD freeze & QA. The blueprint, architecture and design proposals are
+in `01. Product/PRD.md`, `02. Architecture/architecture.md` and
+`03. Design-system/design-system.md`.
 
-| Rule             | Detail                                                                       |
-|------------------|------------------------------------------------------------------------------|
-| Unit of work     | One story = one branch = one PR; squash-merge with at least one reviewer     |
-| A stories        | Run in pairs — executor + reviewer; the review gate doubles as cross-checking |
-| Short track      | Complexity-1 stories fuse Research + Plan; both gates stay                   |
-| Evidence         | Same-day, timestamped capture, filed in the story's `evidence/` folder, never reconstructed later |
-
-## 3. The story list
-
-Status lifecycle: `to-plan → in-progress → in-review → shipped`. **Assessment stories start once B4 has the app deployed.**
-
-### Build phase (B) — one story per member
-
-| ID | Story                                                                                                 | Complexity | Feeds      | Owner | Depends | Status   |
-|----|-------------------------------------------------------------------------------------------------------|------------|------------|-------|---------|----------|
-| B1 | Skeleton & authentication — auth scaffold, User model, register/login/logout, session cookie          | 3          | —          | TBD   | —       | to-plan  |
-| B2 | Channels & messaging — list/create channels, post/read messages, chat UI                              | 3          | —          | TBD   | B1      | to-plan  |
-| B3 | Profiles & avatar upload                                                                              | 2          | —          | TBD   | B1      | to-plan  |
-| B4 | Deployment — Docker, nginx, self-signed TLS, seed script, run instructions                            | 3          | Artefact 1 | TBD   | —       | to-plan  |
-| B5 | Design system & docs infrastructure — tokens/components, report skeletons, IEEE reference list        | 2          | —          | TBD   | —       | to-plan  |
-| B6 | PRD freeze, QA acceptance checklist, initial recon notes                                              | 2          | —          | TBD   | —       | to-plan  |
-
-### Assessment phase (A) — 70% of the marks, run in pairs
-
-| ID | Story                                                    | Complexity        | Feeds           | Owner                    | Depends | Status   |
-|----|----------------------------------------------------------|-------------------|-----------------|--------------------------|---------|----------|
-| A1 | STRIDE threat model over the architecture                | 4                 | Artefact 2      | Ambroise (cyber referent)| B4      | to-plan  |
-| A2 | Authentication & session testing                         | 2                 | Artefact 3      | pair TBD                 | B4      | to-plan  |
-| A3 | Unauthenticated API access testing                       | 2                 | Artefact 3      | pair TBD                 | B4      | to-plan  |
-| A4 | Input validation / XSS probe                             | 2                 | Artefact 3      | pair TBD                 | B4      | to-plan  |
-| A5 | HTTP security headers + SSL/TLS                          | 1 (short track)   | Artefact 3      | pair TBD                 | B4      | to-plan  |
-| A6 | OWASP Top 10 sweep + risk register consolidation         | 3                 | Artefacts 2 & 3 | Ambroise + pair          | A2–A5   | to-plan  |
-
-Evidence is filed in the story's `evidence/` folder the same day, never reconstructed later. A5 runs the short track of §2.
-
-## 4. Repository layout (simplified 2026-11-04)
-
-```
-/                       # application code + installation (WhatsUpTeam scaffold)
-  src/frontend/         # React + TypeScript UI (screens, features, services)
-  src/backend/          # FastAPI API — MVC: controllers, models, views
-  infrastructure/       # MySQL image + init scripts
-  compose.yaml          # Docker Compose stack (frontend :3000 · backend /api · MySQL internal)
-  package.json scripts/ # dependencies, run and helper scripts
-  .env.example          # environment template — no secrets committed
-  .agents/              # AI rules & skills for the team
-  CLAUDE.md AGENTS.md   # agent instructions
-Way_of_Working.md       # this file — method, story list, decision log
-Weekly_W01.md …         # weekly status reports, flat at the root
-README.md               # repo guide
-```
-
-One rule: **application code at the root, one flat document per topic** — no folder maze.
-The supporting artefacts (merged blueprint, OWASP baseline, threat model) join the root as
-single files when their stories ship; retired drafts stay in each member's workshop.
-
-## 5. Tools & conventions
-
-- **GitHub group repo** (`WhatsUpTeam_Coursework`, this repo) — the single source of truth for shared work; personal workshops stay separate sandboxes and never duplicate it.
-- **Docker workstation** for the local instance — the brief wants deployment evidence.
-- **IEEE referencing** for every citation in the artefacts.
-
+**Assessment, where 70% of the marks are (A1–A6):** STRIDE threat model ·
+authentication & session testing · unauthenticated API access · input validation/XSS ·
+HTTP headers & TLS · OWASP Top 10 sweep + risk register. Each is run by a pair - executor + reviewer - so the method's review gate doubles as cross-checking.
+## 4. Roles
+To discuss:
+- **App build lead** (Application code).
+- **DevOps** (Docker, local deployment, environment for evidence capture).
+- **Documentation lead** (word counts, IEEE referencing, PDF formatting).
+- **Testing support** (assists assessment stories, captures evidence).
+- **Project manager** (timeline, chasing artefacts by use Github).
+## 5. Tools and conventions
+- **GitHub** (`WhatsUp_Coursework`): branch per story, one PR per story, at least one reviewer, squash-merge.
+- **Stack proposal:** Python/Flask web app + Docker Compose: app + nginx. Everyone can read it , runs on PC and has realistic security flaws to find. Open to alternatives.
+- **Docker workstation ** for the local instance the brief wants deployment evidence.
+- **Evidence discipline:** every test gets a timestamped screenshot or terminal capture.
 ## 6. Use of AI
+As I undestand, we can use AI to build the app but not executing tests, capturing evidence, judging findings and write the memo. We can use Claude Code (or another coding assistant) in full transparency: the team executes and the AI only assists. Traceability: commits made with AI assistance carry a `Co-Authored-By: xxxxxxxxx`
+## 7. Timeline to 05/01/2027 (≈10 weeks)
+| When | Milestone |
+|------|-----------|
+| Week 1 (by 31 Oct) | Method + roles + stack agreed; app chosen; repo conventions set |
+| Weeks 2–3 | B1–B4: app built and deployed locally (Scoping Document largely done) |
+| Weeks 4–5 | A1 STRIDE threat model complete |
+| Weeks 5–8 | A2–A6 assessment stories |
+| Week 9 | Consolidation: reports assembled, CVSS review, referencing |
+| Week 10 (by 05 Jan) | Buffer, proofread, PDFs, submit on Moodle |## 8. Decisions
+## 8. Decisions
+1. Do we adopt this method and story list (amended as you like)?
+2. App and stack: Flask web app OK?
+3. Roles volunteers?
+4. Group position on AI declaration (section 6)?
+5. Meeting cadence weekly, and which day?
 
-Each member keeps an AI use log in their own workshop (e.g. `AI_USE.md`). Policy in one line: **AI assists planning and code; humans execute tests and capture evidence.** Commits made with AI assistance carry `Co-Authored-By`.
+---
 
-## 7. Timeline to 05 Jan 2027 (≈10 weeks)
+**References**
+[1] M. Codeur, *method documentation*, GitHub, 2026. [Online]. Available:
+https://github.com/MikeCodeur/killer-saas/blob/main/DOC.md
 
-| When                 | Milestone                                                                        | State    |
-|----------------------|----------------------------------------------------------------------------------|----------|
-| Week 1 (by 31 Oct)   | Method drafted (v1 proposal)                                                     | done     |
-| Week 2 — current     | Stack adopted + OWASP baseline + restructure (this v2)                           | current  |
-| Weeks 2–3            | B1–B4: app built and deployed locally (Scoping Document largely done)            | planned  |
-| Weeks 4–5            | A1 STRIDE threat model complete                                                  | planned  |
-| Weeks 5–8            | A2–A6 assessment stories                                                         | planned  |
-| Week 9               | Consolidation: reports assembled, CVSS review, referencing                       | planned  |
-| Week 10 (by 05 Jan)  | Buffer, proofread, PDFs, submit on Moodle                                        | planned  |
-
-## 8. Decision log
-
-Replaces the old ADR folder. Dated bullets:
-
-- **2026-10-24** — Method proposed: killer-saas adaptation (story pipeline + two gates).
-- **2026-11-04** — Team dev model adopted (React/FastAPI/MySQL) — challenged via the OWASP requirements (37 SRs + 16-scenario ethical hacking plan, proposed with this PR from the author's workshop).
-- **2026-11-04** — OWASP ASVS/WSTG baseline adopted (OWASP Testing Guide v4 + baseline note, ready to import on ratification).
-- **2026-11-04** — Simplified folder structure (§4 above).
-
-## 9. Method source
-
-[1] M. Codeur, *killer-saas DOC.md*, GitHub, 2026. [Online]. Available: https://github.com/MikeCodeur/killer-saas/blob/main/DOC.md

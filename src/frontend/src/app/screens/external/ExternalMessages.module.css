@@ -1,0 +1,113 @@
+.page, .fields, .field {
+  display: grid;
+  gap: 12px;
+}
+.fields {
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-bottom: 12px;
+}
+.fields > button {
+  margin-bottom: 12px;
+}
+.field {
+  gap: 4px;
+  font-weight: 650;
+}
+.field textarea {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 8px;
+  resize: vertical;
+  font-weight: 400;
+}
+.columns {
+  display: grid;
+  grid-template-columns: minmax(200px, 300px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.list, .messages {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.thread {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  text-align: left;
+  cursor: pointer;
+}
+.thread[aria-current="true"], .ownMessage {
+  background: var(--color-blue-subtle);
+}
+.thread span {
+  color: var(--color-text-secondary);
+}
+.messages {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+.messages li {
+  max-width: 72ch;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.messages p {
+  margin: 4px 0 8px;
+  white-space: pre-wrap;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 740px) {
+  .columns, .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.requestCard {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.requestCard p {
+  margin: 0;
+}
+.requestActions {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.requestActions > button {
+  justify-self: start;
+}
+
+.requestNote {
+  max-width: 100%;
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--color-border);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.reportForm {
+  display: grid;
+  width: 100%;
+  gap: 8px;
+}

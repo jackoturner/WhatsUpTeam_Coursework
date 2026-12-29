@@ -1,0 +1,180 @@
+.loginLayout {
+  display: grid;
+  min-height: 100dvh;
+  grid-template-columns: minmax(0, 0.9fr) minmax(420px, 1.1fr);
+  background: var(--color-background);
+}
+
+.branding {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+  padding: clamp(34px, 5vw, 72px);
+  border-right: 1px solid var(--color-border);
+  background: #eaf2fc;
+}
+
+.brandHeading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-sidebar);
+  font-size: 18px;
+  font-weight: 750;
+}
+
+.brandMark {
+  width: 40px;
+  height: 40px;
+  border-radius: 9px;
+  background: #d5e6fa;
+  object-fit: contain;
+}
+
+.brandTitle {
+  max-width: 22rem;
+  margin: 0;
+  font-size: clamp(24px, 3vw, 38px);
+  font-weight: 750;
+  line-height: 1.13;
+  letter-spacing: -0.035em;
+}
+
+.illustration {
+  display: grid;
+  width: min(100%, 360px);
+  aspect-ratio: 1;
+  align-self: center;
+  place-items: center;
+  margin-block: 12px;
+  border: 24px solid #d6e7fc;
+  border-radius: 50%;
+  background: #f4f9ff;
+}
+
+.illustration img {
+  width: 91%;
+  max-height: 270px;
+  object-fit: contain;
+}
+
+.brandSubtitle {
+  max-width: 25rem;
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.formPanel {
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 6vw, 88px);
+}
+
+.loginCard {
+  width: min(100%, 520px);
+  padding: clamp(24px, 3vw, 38px);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.loginCard h1 {
+  margin: 0 0 8px;
+  font-size: clamp(22px, 3vw, 28px);
+  letter-spacing: -0.025em;
+}
+
+.formSubtitle {
+  margin: 0 0 24px;
+  color: var(--color-text-secondary);
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.inputWrap {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid #aebdcd;
+  border-radius: var(--radius-md);
+}
+
+.inputWrap:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-blue-subtle);
+}
+
+.inputWrap > svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 17px;
+  color: var(--color-text-muted);
+}
+
+.inputWrap input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+}
+
+.passwordToggle {
+  padding: 4px;
+  border: 0;
+  color: var(--color-primary);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.submit {
+  width: 100%;
+  min-height: 45px;
+  margin-top: 4px;
+}
+
+.authSwitch {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+
+.authSwitch a {
+  font-weight: 650;
+}
+
+@media (max-width: 820px) {
+  .loginLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .branding {
+    gap: 12px;
+    padding: 24px;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .illustration,
+  .brandSubtitle {
+    display: none;
+  }
+
+  .formPanel {
+    padding: 20px;
+  }
+}

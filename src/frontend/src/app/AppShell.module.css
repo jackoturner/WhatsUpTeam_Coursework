@@ -1,0 +1,381 @@
+.shell {
+  display: grid;
+  height: 100dvh;
+  grid-template: var(--header-height) minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr);
+  grid-template-areas: "brand header" "sidebar main";
+  background: var(--color-background);
+}
+
+.menuCollapsed {
+  grid-template-columns: 68px minmax(0, 1fr);
+}
+
+.menuCollapsed .brand,
+.menuCollapsed .navLink {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.menuCollapsed .brand span,
+.menuCollapsed .navLink span,
+.menuCollapsed .navSectionLabel {
+  display: none;
+}
+
+.menuCollapsed .navList + .navList {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid #34485e;
+}
+
+.navLink .unreadBadge {
+  min-width: 1.25rem;
+  padding: 2px 5px;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary-active);
+  background: var(--color-blue-subtle);
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.menuCollapsed .navLink:has(.unreadBadge) {
+  position: relative;
+}
+
+.menuCollapsed .navLink .unreadBadge {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  display: block;
+}
+
+.brand {
+  display: flex;
+  grid-area: brand;
+  align-items: center;
+  gap: 10px;
+  padding: 0 18px;
+  color: #fff;
+  background: var(--color-sidebar);
+  font-size: 17px;
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.brand img {
+  width: 42px;
+  height: 42px;
+  object-fit: contain;
+}
+
+.topbar {
+  z-index: 3;
+  display: flex;
+  grid-area: header;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.menuToggle {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.menuToggle:hover {
+  background: var(--color-blue-subtle);
+}
+
+.tenant {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.tenant .navIcon {
+  color: var(--color-secondary);
+}
+
+.tenant span,
+.accountName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account {
+  position: relative;
+  margin-left: auto;
+}
+
+.accountButton {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+
+.accountButton::-webkit-details-marker {
+  display: none;
+}
+
+.accountButton:hover {
+  background: var(--color-surface-subtle);
+}
+
+.accountName {
+  max-width: 11rem;
+}
+
+.avatar {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--color-primary-active);
+  background: var(--color-blue-subtle);
+  font-size: 12px;
+  object-fit: cover;
+}
+
+.accountMenu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  width: 175px;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.accountMenu > * {
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  background: transparent;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.accountMenu > :hover {
+  background: var(--color-blue-subtle);
+}
+
+.sidebar {
+  display: flex;
+  min-height: 0;
+  grid-area: sidebar;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px 12px 20px;
+  overflow: auto;
+  background: var(--color-sidebar);
+}
+
+.navSectionLabel {
+  margin: 4px 12px 9px;
+  color: #a9bfd3;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.navList + .navSectionLabel {
+  margin-top: 32px;
+}
+
+.navList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.navLink {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: #e4ecf4;
+  background: transparent;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.navLink:hover {
+  background: var(--color-sidebar-hover);
+}
+
+.navLink[aria-current="page"] {
+  color: #fff;
+  background: var(--color-primary);
+  font-weight: 650;
+}
+
+.navIcon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+}
+
+.sidebarFooter {
+  display: grid;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid #34485e;
+}
+
+.main {
+  min-width: 0;
+  min-height: 0;
+  grid-area: main;
+  padding: clamp(16px, 2.4vw, 32px);
+  overflow: auto;
+}
+
+.chatMain {
+  padding: 0;
+}
+
+.main:focus,
+.publicMain:focus,
+.authMain:focus {
+  outline: none;
+}
+
+.skip {
+  position: fixed;
+  z-index: 10;
+  top: -4rem;
+  left: 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  color: #fff;
+  background: var(--color-primary);
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+.publicShell {
+  min-height: 100dvh;
+  background: var(--color-background);
+}
+
+.publicHeader {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.publicBrand {
+  color: var(--color-sidebar);
+  font-weight: 750;
+  text-decoration: none;
+}
+
+.publicMain {
+  width: min(100%, 72rem);
+  margin: 0 auto;
+  padding: 24px;
+}
+
+@media (max-width: 900px) {
+  .shell {
+    grid-template: 56px auto minmax(0, 1fr) / 54px minmax(0, 1fr);
+    grid-template-areas: "brand header" "sidebar sidebar" "main main";
+  }
+
+  .brand {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .shell.menuCollapsed {
+    grid-template: 56px minmax(0, 1fr) / 54px minmax(0, 1fr);
+    grid-template-areas: "brand header" "main main";
+  }
+
+  .menuCollapsed .sidebar {
+    display: none;
+  }
+
+  .brand span,
+  .sidebarFooter,
+  .navSectionLabel {
+    display: none;
+  }
+
+  .topbar {
+    padding: 0 12px;
+  }
+
+  .sidebar {
+    padding: 4px 8px;
+  }
+
+  .navigation,
+  .navList {
+    display: flex;
+    width: max-content;
+    gap: 4px;
+  }
+
+  .navLink {
+    min-height: 40px;
+    padding: 5px 8px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 480px) {
+  .accountName {
+    display: none;
+  }
+
+  .tenant {
+    font-size: 14px;
+  }
+}

@@ -1,0 +1,1 @@
+Harbour demo: check desk signage, visitor passes and room readiness.

@@ -1,0 +1,28 @@
+services:
+  backend:
+    environment:
+      SECURITY_RECORD_PURGE_ENABLED: "false"
+    build:
+      target: development
+    command:
+      - sh
+      - -c
+      - >-
+        python -m app.dev_database &&
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+        --reload --reload-dir /app/app --reload-delay 0.5
+    volumes:
+      - ./src/backend/app:/app/app:ro
+
+  frontend:
+    build:
+      target: development
+    environment:
+      API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./src/frontend/src:/app/src:ro
+      - ./src/frontend/index.html:/app/index.html:ro
+      - ./src/frontend/vite.config.ts:/app/vite.config.ts:ro
+      - ./src/frontend/tsconfig.json:/app/tsconfig.json:ro
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8080/]
