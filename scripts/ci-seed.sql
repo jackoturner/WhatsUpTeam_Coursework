@@ -3,6 +3,23 @@
 -- Login is by email now, so each test user gets a ci.test email
 -- The password hash gets filled in by the pipeline
 
+-- The email column comes from migration 007, which the CI database
+-- does not run, so add it here if it is missing
+SET @email_exists = (
+  SELECT COUNT(*) FROM information_schema.COLUMNS
+  WHERE TABLE_SCHEMA = DATABASE()
+    AND TABLE_NAME = 'users'
+    AND COLUMN_NAME = 'email'
+);
+SET @add_email = IF(
+  @email_exists = 0,
+  'ALTER TABLE users ADD COLUMN email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NULL, ADD CONSTRAINT uq_users_email UNIQUE (email)',
+  'SELECT 1'
+);
+PREPARE add_email_stmt FROM @add_email;
+EXECUTE add_email_stmt;
+DEALLOCATE PREPARE add_email_stmt;
+
 INSERT INTO organisations (name)
 SELECT 'Org A (CI)'
 WHERE NOT EXISTS (
