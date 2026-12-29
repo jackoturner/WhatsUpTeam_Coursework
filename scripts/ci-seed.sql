@@ -1,5 +1,6 @@
 -- Test data for the pipelines, only used in GitHub Actions
 -- Creates alice and bob in one organisation and eve in another
+-- Login is by email now, so each test user gets a ci.test email
 -- The password hash gets filled in by the pipeline
 
 INSERT INTO organisations (name)
@@ -23,12 +24,13 @@ SET @org_b = (
   ORDER BY id LIMIT 1
 );
 
-INSERT INTO users (username, display_name, password_hash, role, organisation_id)
+INSERT INTO users (username, email, display_name, password_hash, role, organisation_id)
 VALUES
-  ('alice', 'Alice (CI)', '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_a),
-  ('bob',   'Bob (CI)',   '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_a),
-  ('eve',   'Eve (CI)',   '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_b)
+  ('alice', 'alice@ci.test', 'Alice (CI)', '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_a),
+  ('bob',   'bob@ci.test',   'Bob (CI)',   '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_a),
+  ('eve',   'eve@ci.test',   'Eve (CI)',   '__CHAT_TEST_PASSWORD_HASH__', 'employee', @org_b)
 ON DUPLICATE KEY UPDATE
+  email           = VALUES(email),
   display_name    = VALUES(display_name),
   password_hash   = VALUES(password_hash),
   role            = VALUES(role),
