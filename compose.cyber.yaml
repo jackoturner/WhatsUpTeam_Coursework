@@ -1,0 +1,131 @@
+# Cyber profile - an overlay on compose.yaml, never used on its own:
+#   docker compose -f compose.yaml -f compose.cyber.yaml up --build --detach
+# Adds the edge (TLS; the only service published on the host: 80 and 443), its guard (nftables
+# firewall + Fail2ban inside the edge's network namespace) and ClamAV (uploads scanned before
+# they are stored). Requirements: SR-CONF-07, SR-AUTH-08, SR-FILE-05, SR-COMM-01...03, SR-AC-05
+# in docs/security/cyber-requirements.md. Open https://127.0.0.1 (not "localhost",
+# so the HSTS header does not affect other local projects).
+services:
+  # One-shot: coursework TLS certificates + the log folder shared by the edge and Fail2ban.
+  edge-init:
+    build:
+      context: ./infrastructure/edge-init
+    network_mode: none
+    volumes:
+      - edge_tls:/tls
+      - edge_logs:/var/log/edge
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+  edge:
+    build:
+      context: ./src/frontend
+      dockerfile: ../../infrastructure/edge/Dockerfile
+      additional_contexts:
+        edge: ./infrastructure/edge
+    ports:
+      - "127.0.0.1:${EDGE_HTTP_PORT:-80}:80"
+      - "127.0.0.1:${EDGE_HTTPS_PORT:-443}:443"
+    sysctls:
+      # nginx runs unprivileged (uid 101) and still listens on 80 and 443.
+      net.ipv4.ip_unprivileged_port_start: "0"
+    volumes:
+      - edge_tls:/etc/nginx/tls:ro
+      - edge_logs:/var/log/edge
+    depends_on:
+      edge-init:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+    networks:
+      - outside
+      - app
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8081/healthz]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # Linux firewall (nftables, inbound 80/443 only) + Fail2ban, in the edge's network namespace.
+  guard:
+    build:
+      context: ./infrastructure/guard
+    network_mode: service:edge
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - edge_logs:/var/log/edge:ro
+    depends_on:
+      edge:
+        condition: service_started
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+
+  clamav:
+    image: clamav/clamav:1.4.7
+    volumes:
+      - ./infrastructure/clamav/clamd.conf:/etc/clamav/clamd.conf:ro
+      - clamav_db:/var/lib/clamav
+    networks:
+      - scan
+      - updates
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+    restart: unless-stopped
+
+  backend:
+    environment:
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      MALWARE_SCAN_REQUIRED: "true"
+      SESSION_COOKIE_SECURE: "true"
+    networks:
+      - app
+      - data
+      - scan
+    depends_on:
+      clamav:
+        condition: service_healthy
+
+  # The front-end stays on the internal app network only: the edge is the one door.
+  frontend:
+    ports: !reset []
+
+networks:
+  # Where clients come from (published ports, test probes, the Kali container).
+  outside:
+    ipam:
+      config:
+        - subnet: 10.231.0.0/24
+  # backend <-> clamd only.
+  scan:
+    internal: true
+  # clamd's freshclam downloads signature updates.
+  updates: {}
+
+volumes:
+  edge_tls:
+  edge_logs:
+  clamav_db:

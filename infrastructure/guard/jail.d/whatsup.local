@@ -1,0 +1,18 @@
+# Fail2ban jail of the edge (SR-AUTH-08): 10 refused logins from one address within
+# 5 minutes -> that address is refused on ports 80 and 443 for 10 minutes (nftables, in the edge).
+# Comes on top of the backend's own throttle (5 login attempts per address and minute -> 429).
+
+[DEFAULT]
+banaction = nftables[type=multiport]
+banaction_allports = nftables[type=allports]
+backend = polling
+
+[whatsup-login]
+enabled = true
+filter = whatsup-login
+logpath = /var/log/edge/access.log
+port = http,https
+maxretry = 10
+findtime = 300
+bantime = 600
+ignoreip = 127.0.0.1/8 ::1

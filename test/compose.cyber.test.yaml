@@ -1,0 +1,59 @@
+# Test overlay for the cyber profile — never used on its own. From the repository root:
+#   bash test/run-tests.sh cyber
+# which runs: docker compose -f compose.yaml -f compose.cyber.yaml -f test/compose.test.yaml
+#             -f test/compose.cyber.test.yaml --profile test …
+services:
+  # The pytest runner also reaches the edge from the outside network and pings clamd.
+  tests:
+    environment:
+      EDGE_HOST: edge
+      EDGE_CA: /tls/ca.crt
+      CLAMAV_HOST: clamav
+      CYBER_REPORTS: /tests/reports/cyber
+    networks:
+      - app
+      - outside
+      - scan
+    volumes:
+      - edge_tls:/tls:ro
+    depends_on:
+      edge:
+        condition: service_healthy
+
+  # Two clients with fixed addresses for the Fail2ban ban check (CY-03 AC3/AC4, test/cyber-probe.sh).
+  # Each run makes ONE HTTPS request to the edge and prints the HTTP status (000 = no connection).
+  probe-a:
+    profiles: [probe]
+    image: curlimages/curl:8.11.1
+    networks:
+      outside:
+        ipv4_address: 10.231.0.50
+    volumes:
+      - edge_tls:/tls:ro
+    entrypoint: [curl, --silent, --output, /dev/null, --write-out, "%{http_code}", --connect-timeout, "3", --max-time, "6", --cacert, /tls/ca.crt, "https://edge/"]
+
+  probe-b:
+    profiles: [probe]
+    image: curlimages/curl:8.11.1
+    networks:
+      outside:
+        ipv4_address: 10.231.0.51
+    volumes:
+      - edge_tls:/tls:ro
+    entrypoint: [curl, --silent, --output, /dev/null, --write-out, "%{http_code}", --connect-timeout, "3", --max-time, "6", --cacert, /tls/ca.crt, "https://edge/"]
+
+  # Kali Linux tool box (profile "kali"): ethical-hacking checks from OUTSIDE the application.
+  # Only on the outside network: the edge is the one service it can reach in the stack.
+  #   bash test/run-tests.sh ethic          -> automated outside view (check-edge.sh)
+  #   … --profile kali run --rm kali        -> interactive Kali shell for the human-led EH plan
+  kali:
+    profiles: [kali]
+    build:
+      context: ./test/ethic_cyber_tests
+    networks:
+      - outside
+    volumes:
+      - edge_tls:/tls:ro
+      - ./test/reports/ethic:/evidence
+    stdin_open: true
+    tty: true

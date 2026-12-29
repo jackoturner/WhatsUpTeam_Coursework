@@ -1,0 +1,25 @@
+#!/usr/sbin/nft -f
+# Linux firewall of the edge (SR-CONF-07 - Cyber Essentials "Firewalls").
+# Loaded by the guard sidecar inside the edge's network namespace.
+# Inbound: default deny; only TCP 80 (redirect to HTTPS) and 443 (the application).
+# Outbound: allowed (the edge calls the backend and Docker's DNS).
+# Fail2ban adds its own table (inet f2b-table) for banned addresses, checked before this one.
+
+table inet whatsup_fw
+delete table inet whatsup_fw
+
+table inet whatsup_fw {
+    chain input {
+        type filter hook input priority filter; policy drop;
+        iif "lo" accept comment "health checks and Docker DNS replies inside the edge"
+        ct state established,related accept comment "answers to connections the edge opened"
+        ct state invalid drop
+        meta l4proto { icmp, ipv6-icmp } limit rate 10/second accept comment "ping and path MTU discovery"
+        tcp dport { 80, 443 } ct state new accept comment "the only public services"
+        counter drop comment "everything else, including the internal health port 8081"
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}

@@ -1,5 +1,6 @@
 """Validated, access-controlled storage for message attachments and user avatars."""
 
+import logging
 import os
 import re
 import time
@@ -13,6 +14,7 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.stored_file import StoredFile
 from app.models.user import User
+from app.services import malware_scan
 from app.services.access import require_conversation_member
 from app.services.audit import record_event
 from app.views.files import StoredFileView
@@ -24,6 +26,8 @@ TEXT_EXTENSIONS = {".txt"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 ALLOWED_EXTENSIONS = TEXT_EXTENSIONS | IMAGE_EXTENSIONS | {".pdf"}
 STORAGE_KEY_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+
+logger = logging.getLogger(__name__)
 
 
 def _storage_root() -> Path:
@@ -84,6 +88,33 @@ def _detect_content(filename: str, content: bytes, *, avatar: bool = False) -> s
     if avatar and not detected.startswith("image/"):
         raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="Avatar must be a supported image.")
     return detected
+
+
+def _scan_for_malware(db: Session, user: User, content: bytes, source_ip: str, kind: str) -> None:
+    """SR-FILE-05: refuse infected uploads (audited) and fail closed when the scanner is down."""
+    try:
+        signature = malware_scan.find_malware(content)
+    except malware_scan.ScannerUnavailable as error:
+        logger.warning("Upload refused: malware scanner unavailable (%s)", error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="File scanning is temporarily unavailable.",
+        ) from None
+    if signature is None:
+        return
+    record_event(
+        db,
+        event_type="malware_detected",
+        organisation_id=user.organisation_id,
+        actor_user_id=user.id,
+        source_ip=source_ip,
+        details=f"Upload refused by the malware scanner ({kind}): {signature}",
+    )
+    db.commit()
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail="The file was rejected by the malware scanner.",
+    )
 
 
 def _write_file(storage_key: str, content: bytes) -> Path:
@@ -157,6 +188,7 @@ def store_attachment(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The file is too large.")
     safe_name = _safe_filename(filename)
     content_type = _detect_content(safe_name, content)
+    _scan_for_malware(db, user, content, source_ip, "attachment")
     storage_key = uuid.uuid4().hex
     path = _write_file(storage_key, content)
     created_at = int(time.time())
@@ -337,6 +369,7 @@ def store_avatar(
         raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="The avatar is too large.")
     safe_name = _safe_filename(filename)
     content_type = _detect_content(safe_name, content, avatar=True)
+    _scan_for_malware(db, user, content, source_ip, "avatar")
     previous = db.scalar(select(StoredFile).where(StoredFile.owner_user_id == user.id))
     previous_storage_key = previous.storage_key if previous is not None else None
     storage_key = uuid.uuid4().hex
