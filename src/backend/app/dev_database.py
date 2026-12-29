@@ -47,6 +47,7 @@ def _ensure_columns(engine: Engine, table_name: str, definitions: dict[str, str]
         if column_name in columns:
             continue
         with engine.begin() as connection:
+            # nosemgrep: table and column names are fixed in our own code, not user input
             connection.execute(
                 text(f"ALTER TABLE `{table_name}` ADD COLUMN `{column_name}` {definition}")
             )

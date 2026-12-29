@@ -14,6 +14,11 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY app/ ./app/
 COPY tests/ ./tests/
 COPY pyproject.toml ./
+# run the tests as a normal user, not root
+RUN groupadd --system app \
+    && useradd --system --gid app app \
+    && chown -R app:app /app
+USER app
 CMD ["python", "-m", "pytest"]
 
 FROM base AS application
