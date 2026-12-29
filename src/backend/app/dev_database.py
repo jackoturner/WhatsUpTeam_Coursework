@@ -48,8 +48,8 @@ def _ensure_columns(engine: Engine, table_name: str, definitions: dict[str, str]
             continue
         with engine.begin() as connection:
             # table and column names are fixed in our own code, not user input
-            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             connection.execute(
+                # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                 text(f"ALTER TABLE `{table_name}` ADD COLUMN `{column_name}` {definition}")
             )
         columns.add(column_name)
