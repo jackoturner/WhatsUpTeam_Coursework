@@ -85,7 +85,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 | I | Browser tracking or leakage of referrer | `Referrer-Policy: strict-origin-when-cross-origin` | ✔ |
 | I | Clickjacking | `frame-ancestors 'none'` on `/` only | ◐ |
 | T | MIME sniffing | `X-Content-Type-Options: nosniff` | ✔ |
-| I | API documentation exposed | `/api/docs` and `/api/openapi.json` enabled in all builds (`main.py`) | ✘ (T5) |
+| I | API documentation exposed | `/api/docs` and `/api/openapi.json` off unless `API_DOCS_ENABLED=true` (development only) | ✔ (T5) |
 | R | Client IP forged | nginx overwrites `X-Real-IP` with `$remote_addr` | ◐ (see T4) |
 | D | Unbounded request rate to the API | No `limit_req` in nginx | ✘ |
 
