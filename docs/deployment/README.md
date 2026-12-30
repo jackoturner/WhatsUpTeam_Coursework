@@ -12,6 +12,9 @@ Before deployment:
 - Serve the app through a trusted TLS-terminating reverse proxy, redirect HTTP
   to HTTPS, configure HSTS at the TLS edge, and set
   `SESSION_COOKIE_SECURE=true`.
+- `compose.tls.yaml` provides HTTPS and HSTS in the frontend container. Set
+  `TLS_CERT_DIR` to a directory with a trusted `tls.crt` and `tls.key`, readable
+  by user ID 101.
 - Back up and restore MySQL and the attachment-storage volume together.
 - Add malware scanning before accepting untrusted files in production.
 - Use a shared rate-limit store when deploying multiple backend processes or

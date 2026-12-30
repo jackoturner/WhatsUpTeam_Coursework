@@ -81,7 +81,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 
 | STRIDE | Threat | Control in code | Status |
 |--------|--------|-----------------|--------|
-| S / T / I | Eavesdropping or tampering on the network | HTTP only (`listen 8080`); no TLS in Compose | ✘ (T8) |
+| S / T / I | Eavesdropping or tampering on the network | TLS 1.2/1.3 and HSTS with `compose.tls.yaml`; the default local stack stays on HTTP | ◐ (T8) |
 | I | Browser tracking or leakage of referrer | `Referrer-Policy: strict-origin-when-cross-origin` | ✔ |
 | I | Clickjacking | `frame-ancestors 'none'` on `/` only | ◐ |
 | T | MIME sniffing | `X-Content-Type-Options: nosniff` | ✔ |
