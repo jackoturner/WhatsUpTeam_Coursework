@@ -13,7 +13,13 @@ CMD ["npm", "run", "dev", "--", "--port", "8080", "--strictPort"]
 FROM base AS build
 RUN npm run build
 
-FROM nginxinc/nginx-unprivileged:stable-alpine AS runtime
+# The nginx-unprivileged image still ships nginx 1.30.6, which has known vulnerabilities.
+FROM nginx:stable-alpine AS runtime
+# Install system security fixes, then let nginx run as its unprivileged user (101).
+RUN apk upgrade --no-cache \
+    && sed -i -e '/^user /d' -e 's|^pid .*|pid /tmp/nginx.pid;|' /etc/nginx/nginx.conf \
+    && chown -R 101:0 /etc/nginx /var/cache/nginx
+USER 101
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 8080
