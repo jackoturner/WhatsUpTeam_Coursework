@@ -26,6 +26,8 @@ RUN groupadd --system app \
     && useradd --system --gid app app \
     && mkdir -p /var/lib/whatsup/attachments \
     && chown -R app:app /var/lib/whatsup
+# pip is not needed at run time and ships an old copy of setuptools (CVE-2025-47273)
+RUN pip uninstall --yes --root-user-action=ignore pip
 COPY --chown=app:app app/ ./app/
 USER app
 EXPOSE 8000
