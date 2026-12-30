@@ -80,3 +80,8 @@ def test_application_boots_in_a_real_browser(page, live_url):
     page.goto(f"{live_url}/")
 
     expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+
+
+def test_api_documentation_is_not_published(http, live_url):
+    assert http.get(f"{live_url}/api/docs").status_code == 404
+    assert http.get(f"{live_url}/api/openapi.json").status_code == 404
