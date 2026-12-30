@@ -2,6 +2,8 @@ services:
   backend:
     environment:
       SECURITY_RECORD_PURGE_ENABLED: "false"
+      # Local development uses plain HTTP.
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
     build:
       target: development
     command:
