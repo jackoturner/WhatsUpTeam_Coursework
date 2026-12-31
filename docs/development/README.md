@@ -45,6 +45,16 @@ To build the static runtime images without development source mounts:
 docker compose -f compose.yaml up --build --detach --wait
 ```
 
+To run the static images over HTTPS at
+[https://localhost:3443](https://localhost:3443):
+
+```sh
+docker compose -f compose.yaml -f compose.tls.yaml up --build --detach --wait
+```
+
+The first run creates a self-signed certificate, so the browser shows a warning.
+Set `FRONTEND_TLS_PORT` to use another port.
+
 ## Chat WebSocket
 
 After signing in, open DevTools, filter the Network panel to **WS**, and reload.
