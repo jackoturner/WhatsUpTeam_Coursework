@@ -97,7 +97,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 | S | Account enumeration by timing | Dummy hash used when the user is unknown; same error message | ✔ |
 | S | Known default passwords | `bob` / `bobadmin` with password `password` seeded by `001_auth.sql` | ✘ (T3) |
 | S | Session hijacking | 256-bit random token, SHA-256 hash stored, 8 h expiry, `HttpOnly`, `SameSite=Lax` | ✔ |
-| S | Session hijacking over HTTP | `SESSION_COOKIE_SECURE` defaults to `false` in `compose.yaml` | ✘ (T7) |
+| S | Session hijacking over HTTP | `SESSION_COOKIE_SECURE` defaults to `true` in `compose.yaml`; only local development turns it off | ✔ (T7) |
 | T | CSRF on state-changing requests | Double-submit token on login, logout, send, report | ✔ |
 | R | Denying a login or logout | Successful and failed logins are not written to `audit_events` | ✘ (T2) |
 | I | Password hashes leaked | PBKDF2-SHA256, 600 000 iterations, per-user salt | ✔ |
@@ -145,7 +145,7 @@ Legend: ✔ control present, ◐ partial, ✘ missing.
 | STRIDE | Threat | Control in code | Status |
 |--------|--------|-----------------|--------|
 | E | Container runs as root | Backend and frontend runtime use non-root users | ✔ |
-| I | `SESSION_COOKIE_SECURE` off by default | `compose.yaml` default is `false` (T7) | ✘ |
+| I | `SESSION_COOKIE_SECURE` off by default | `compose.yaml` default is `true` (T7) | ✔ |
 | E | Development mode (`--reload`) shipped | `compose.override.yaml` only applies with `npm run dev` | ◐ |
 | — | Dependency vulnerabilities | Not checked in this review | not assessed |
 

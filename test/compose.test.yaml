@@ -2,6 +2,11 @@
 #   docker compose -f compose.yaml -f test/compose.test.yaml --profile test run --rm tests
 # Paths are relative to the first file (the repository root).
 services:
+  # The suites reach the app over plain HTTP on the internal Docker network.
+  backend:
+    environment:
+      SESSION_COOKIE_SECURE: "false"
+
   # Test runner: pytest + Playwright (Chromium) on the internal app network.
   tests:
     profiles: [test]
